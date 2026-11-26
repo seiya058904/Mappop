@@ -7,4 +7,4 @@ Use the Node and locked dependencies in `package.json`. Run relevant `npm test`,
 
 Do not tag versions or publish GitHub Releases for this project; releases end at the verified deployment.
 
-Remote D1 migrations, deployment, publishing, pushing, merging, and dependency changes require explicit authorization. Never commit `.dev.vars`, credentials, local databases, build output, or test profiles; stage only task-owned files.
+Remote D1 migrations require explicit authorization. Never commit `.dev.vars`, local databases, build output, or test profiles.
