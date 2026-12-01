@@ -26,6 +26,7 @@ export function createDocumentSession({
     hadStoredMap: false
   }
   let current,
+    currentRaw,
     expectedRaw = null,
     recoveryRaw = null,
     binding = null
@@ -37,6 +38,14 @@ export function createDocumentSession({
     writing = null,
     timer = null,
     changing = false
+  // Each current document is detached before it becomes the session snapshot.
+  // Reuse its JSON for comparisons and browser writes until it is replaced.
+  const setCurrent = (data, raw) => {
+    current = data
+    currentRaw = raw
+  }
+  const serializeCurrent = () =>
+    currentRaw ?? (currentRaw = JSON.stringify(current))
   const publish = patch => {
     Object.assign(state, patch)
     onState({ ...state })
@@ -105,7 +114,7 @@ export function createDocumentSession({
   function saveBrowser() {
     try {
       assertWriter()
-      const raw = JSON.stringify(current)
+      const raw = serializeCurrent()
       if (raw !== expectedRaw) write(DRAFT_KEY, raw)
       expectedRaw = raw
       publish({ status: 'saved', dirty: false, issue: '' })
@@ -120,7 +129,9 @@ export function createDocumentSession({
     const writable = await job.binding.handle.createWritable()
     try {
       await writable.write(
-        JSON.stringify(job.binding.full ? job.data : job.data.root)
+        job.binding.full
+          ? job.raw ?? JSON.stringify(job.data)
+          : JSON.stringify(job.data.root)
       )
       await writable.close()
     } catch (error) {
@@ -154,7 +165,7 @@ export function createDocumentSession({
   }
 
   function queueFile() {
-    pending = { binding, data: cloneDocument(current) }
+    pending = { binding, data: current, raw: binding.full ? currentRaw : undefined }
     publish({ status: 'saving', dirty: true, issue: '' })
     cancel(timer)
     timer = schedule(() => {
@@ -165,7 +176,7 @@ export function createDocumentSession({
   return {
     state,
     async initialize(fallback) {
-      current = cloneDocument(fallback)
+      setCurrent(cloneDocument(fallback))
       try {
         expectedRaw = read(DRAFT_KEY)
         state.hadStoredMap = expectedRaw !== null
@@ -173,7 +184,7 @@ export function createDocumentSession({
         recoveryRaw = read(RECOVERY_KEY)
         if (expectedRaw !== null) {
           try {
-            current = normalizeDocument(JSON.parse(expectedRaw), fallback)
+            setCurrent(normalizeDocument(JSON.parse(expectedRaw), fallback))
           } catch (error) {
             recoveryRaw = expectedRaw
             damagedDraft = true
@@ -188,19 +199,19 @@ export function createDocumentSession({
       state.hasRawRecovery = recoveryRaw !== null
       if (damagedDraft) problem('damaged')
       else if (acquired) publish({ status: 'saved', issue: '' })
-      return cloneDocument(current)
+      return JSON.parse(serializeCurrent())
     },
     snapshot() {
-      return cloneDocument(current)
+      return JSON.parse(serializeCurrent())
     },
     rawRecovery() {
       return recoveryRaw
     },
     update(partial) {
       if (changing) return
-      const next = { ...current, ...partial }
-      if (JSON.stringify(next) === JSON.stringify(current)) return
-      current = cloneDocument(next)
+      const raw = JSON.stringify({ ...current, ...partial })
+      if (raw === serializeCurrent()) return
+      setCurrent(JSON.parse(raw), raw)
       publish({ dirty: true })
       if (binding) queueFile()
       else saveBrowser()
@@ -284,14 +295,14 @@ export function createDocumentSession({
         }
         if (create) await writeFile({ binding: file, data: next })
         binding = file
-        current = next
+        setCurrent(next)
         publish({
           mode: file ? 'file' : 'browser',
           fileName: file ? file.handle.name : ''
         })
         applied = true
         await apply(cloneDocument(next))
-        current = cloneDocument(live())
+        setCurrent(cloneDocument(live()))
         if (file) publish({ dirty: false, status: 'saved', issue: '' })
         else {
           publish({ dirty: true })
@@ -300,7 +311,7 @@ export function createDocumentSession({
       } catch (error) {
         const fileWriteFailed = state.issue === 'fileWrite'
         binding = previousBinding
-        current = previous
+        setCurrent(previous)
         publish({
           mode: binding ? 'file' : 'browser',
           fileName: binding ? binding.handle.name : ''
@@ -360,7 +371,7 @@ export function createDocumentSession({
         cancel(timer)
         pending = null
         binding = nextBinding
-        current = data
+        setCurrent(data)
         publish({
           mode: 'file',
           fileName: handle.name,

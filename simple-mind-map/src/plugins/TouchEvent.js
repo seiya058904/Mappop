@@ -133,7 +133,7 @@ class TouchEvent {
 
   // 手指松开事件
   onTouchend(e) {
-    this.dispatchMouseEvent('mouseup', e.target)
+    this.dispatchMouseEvent('mouseup', e.target, e.changedTouches[0])
     if (this.touchesNum === 1) {
       // 模拟双击事件
       this.clickNum++

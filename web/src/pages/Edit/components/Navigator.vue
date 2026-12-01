@@ -54,6 +54,7 @@ export default {
         right: 0
       },
       mindMapImg: '',
+      imageRequest: 0,
       width: 0,
       setSizeTimer: null,
       withTransition: true
@@ -69,7 +70,7 @@ export default {
     window.addEventListener('resize', this.setSize)
     this.$bus.$on('toggle_mini_map', this.toggle_mini_map)
     this.$bus.$on('data_change', this.data_change)
-    this.$bus.$on('view_data_change', this.data_change)
+    this.$bus.$on('view_data_change', this.onViewChange)
     this.$bus.$on('node_tree_render_end', this.data_change)
     window.addEventListener('mouseup', this.onMouseup)
     this.mindMap.on(
@@ -77,11 +78,14 @@ export default {
       this.onViewBoxPositionChange
     )
   },
-  destroyed() {
+  beforeDestroy() {
+    clearTimeout(this.timer)
+    clearTimeout(this.setSizeTimer)
+    this.imageRequest++
     window.removeEventListener('resize', this.setSize)
     this.$bus.$off('toggle_mini_map', this.toggle_mini_map)
     this.$bus.$off('data_change', this.data_change)
-    this.$bus.$off('view_data_change', this.data_change)
+    this.$bus.$off('view_data_change', this.onViewChange)
     this.$bus.$off('node_tree_render_end', this.data_change)
     window.removeEventListener('mouseup', this.onMouseup)
     this.mindMap.off(
@@ -93,6 +97,13 @@ export default {
     // 切换显示小地图
     toggle_mini_map(show) {
       this.showMiniMap = show
+      if (!show) {
+        clearTimeout(this.timer)
+        this.timer = null
+        this.imageRequest++
+        this.mindMapImg = ''
+        return
+      }
       this.$nextTick(() => {
         if (this.$refs.navigatorBox) {
           this.init()
@@ -105,12 +116,23 @@ export default {
 
     // 思维导图数据改变，更新小地图
     data_change() {
+      this.scheduleMiniMap(false)
+    },
+
+    onViewChange() {
+      if (this.timer === null && !this.mindMap.miniMap.isViewBoxMousedown) {
+        this.scheduleMiniMap(true)
+      }
+    },
+
+    scheduleMiniMap(viewportOnly) {
       if (!this.showMiniMap) {
         return
       }
       clearTimeout(this.timer)
       this.timer = setTimeout(() => {
-        this.drawMiniMap()
+        this.timer = null
+        this.drawMiniMap(viewportOnly)
       }, 500)
     },
 
@@ -136,18 +158,25 @@ export default {
     },
 
     // 渲染小地图
-    drawMiniMap() {
+    drawMiniMap(viewportOnly = false) {
       let {
         getImgUrl,
         viewBoxStyle,
         miniMapBoxScale,
         miniMapBoxLeft,
         miniMapBoxTop
-      } = this.mindMap.miniMap.calculationMiniMap(this.boxWidth, this.boxHeight)
+      } = this.mindMap.miniMap.calculationMiniMap(
+        this.boxWidth,
+        this.boxHeight,
+        viewportOnly && !!this.mindMapImg
+      )
       // 渲染到小地图
-      getImgUrl(img => {
-        this.mindMapImg = img
-      })
+      if (getImgUrl) {
+        const request = ++this.imageRequest
+        getImgUrl(img => {
+          if (request === this.imageRequest) this.mindMapImg = img
+        })
+      }
       this.viewBoxStyle = viewBoxStyle
       this.svgBoxScale = miniMapBoxScale
       this.svgBoxLeft = miniMapBoxLeft
@@ -169,7 +198,12 @@ export default {
       if (!this.withTransition) {
         this.withTransition = true
       }
-      if (this.mindMap.miniMap) this.mindMap.miniMap.onMouseup(e)
+      const miniMap = this.mindMap.miniMap
+      if (miniMap) {
+        const wasDraggingViewport = miniMap.isViewBoxMousedown
+        miniMap.onMouseup(e)
+        if (wasDraggingViewport) this.onViewChange()
+      }
     },
 
     // 视口框的鼠标按下事件

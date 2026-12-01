@@ -66,6 +66,7 @@ class Event extends EventEmitter {
     document.body.removeEventListener('mousedown', this.onBodyMousedown)
     document.body.removeEventListener('click', this.onBodyClick)
     this.mindMap.svg.off('click', this.onDrawClick)
+    this.mindMap.svg.off('mousedown', this.onSvgMousedown)
     this.mindMap.el.removeEventListener('mousedown', this.onMousedown)
     window.removeEventListener('mousemove', this.onMousemove)
     window.removeEventListener('mouseup', this.onMouseup)

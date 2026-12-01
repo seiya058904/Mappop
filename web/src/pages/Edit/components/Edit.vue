@@ -464,6 +464,7 @@ export default {
         'node_active',
         'data_change',
         'view_data_change',
+        'before_set_data',
         'back_forward',
         'node_contextmenu',
         'node_click',

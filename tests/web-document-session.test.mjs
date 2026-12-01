@@ -78,6 +78,19 @@ test('in-flight writes are serialized and a newer edit is not marked saved early
   h.session.release()
 })
 
+test('queued file writes own the saved revision despite caller mutations', async () => {
+  const h = await setup(), a = file('A')
+  await open(h, a)
+  const edit = doc('detached revision')
+  h.session.update(edit)
+  edit.root.data.text = 'outside mutation'
+  h.session.snapshot().root.data.text = 'copy mutation'
+  await h.session.flush()
+  assert.equal(JSON.parse(a.handle.contents).root.data.text, 'detached revision')
+  assert.equal(h.session.snapshot().root.data.text, 'detached revision')
+  h.session.release()
+})
+
 test('failed file writes remain dirty, block switching, and can be retried', async () => {
   const h = await setup(), a = file('A'), b = file('B'), normal = a.handle.createWritable
   await open(h, a)

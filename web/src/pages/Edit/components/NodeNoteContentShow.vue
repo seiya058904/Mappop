@@ -18,9 +18,6 @@
 </template>
 
 <script>
-import Viewer from '@toast-ui/editor/dist/toastui-editor-viewer'
-import '@toast-ui/editor/dist/toastui-editor-viewer.css'
-
 // 节点备注内容显示
 export default {
   props: {
@@ -33,7 +30,6 @@ export default {
   },
   data() {
     return {
-      editor: null,
       show: false,
       left: 0,
       top: 0,
@@ -49,12 +45,14 @@ export default {
     this.$bus.$on('translate', this.onScale)
     this.$bus.$on('svg_mousedown', this.hideNoteContent)
     this.$bus.$on('expand_btn_click', this.hideNoteContent)
+    this.$bus.$on('before_set_data', this.hideNoteContent)
   },
   mounted() {
     this.mindMap.el.appendChild(this.$refs.noteContentViewer)
-    this.initEditor()
   },
   beforeDestroy() {
+    this.noteRequest = null
+    if (this.editor) this.editor.destroy()
     this.$bus.$off('showNoteContent', this.onShowNoteContent)
     this.$bus.$off('hideNoteContent', this.hideNoteContent)
     document.body.removeEventListener('click', this.hideNoteContent)
@@ -63,6 +61,7 @@ export default {
     this.$bus.$off('translate', this.onScale)
     this.$bus.$off('svg_mousedown', this.hideNoteContent)
     this.$bus.$off('expand_btn_click', this.hideNoteContent)
+    this.$bus.$off('before_set_data', this.hideNoteContent)
   },
   methods: {
     onNodeActive(...args) {
@@ -77,8 +76,23 @@ export default {
     },
 
     // 显示备注浮层
-    onShowNoteContent(content, left, top, node) {
+    async onShowNoteContent(content, left, top, node) {
       this.node = node
+      if (!this.editor) {
+        const request = Symbol()
+        this.noteRequest = request
+        try {
+          const { default: Viewer } = await import(/* webpackChunkName: "note-viewer" */ '@/utils/noteViewer')
+          if (this.noteRequest !== request) return
+          this.editor = new Viewer({ el: this.$refs.noteContentWrap })
+          const position = node.getNoteContentPosition()
+          left = position.left
+          top = position.top
+        } catch (error) {
+          // A failed hover request can be retried on the next hover.
+          return
+        }
+      }
       this.editor.setMarkdown(content)
       this.handleALink()
       this.updateNoteContentPosition(left, top)
@@ -110,16 +124,9 @@ export default {
 
     // 隐藏备注浮层
     hideNoteContent() {
+      this.noteRequest = null
+      this.node = null
       this.show = false
-    },
-
-    // 初始化编辑器
-    initEditor() {
-      if (!this.editor) {
-        this.editor = new Viewer({
-          el: this.$refs.noteContentWrap
-        })
-      }
     }
   }
 }

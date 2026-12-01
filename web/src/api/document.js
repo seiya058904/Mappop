@@ -85,6 +85,9 @@ async function withPausedEditor(action) {
   if (documentSession.isChanging()) throw new Error('busy')
   const editor = Vue.prototype.getMindMapInstance()
   editor.renderer.textEdit.hideEditTextBox()
+  // History events are throttled. Flush the live revision to the current
+  // binding before a replacement can flush or detach that file.
+  if (!window.takeOverApp) documentSession.update(currentDocument())
   const paused = editor.keyCommand.isPause
   editor.keyCommand.pause()
   const loading = Loading.service({ lock: true })

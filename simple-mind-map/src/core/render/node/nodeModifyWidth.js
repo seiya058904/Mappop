@@ -23,10 +23,8 @@ function initDragHandle() {
   this.dragHandleMousedownLeft = 0
 
   this.onDragMousemoveHandle = this.onDragMousemoveHandle.bind(this)
-  window.addEventListener('mousemove', this.onDragMousemoveHandle)
   this.onDragMouseupHandle = this.onDragMouseupHandle.bind(this)
-  window.addEventListener('mouseup', this.onDragMouseupHandle)
-  this.mindMap.on('node_mouseup', this.onDragMouseupHandle)
+  this.cancelDragHandle = this.cancelDragHandle.bind(this)
 }
 
 // 鼠标移动事件
@@ -76,17 +74,27 @@ function onDragMousemoveHandle(e) {
   })
 }
 
-// 鼠标松开事件
-function onDragMouseupHandle() {
+function cancelDragHandle() {
   if (!this.isDragHandleMousedown) return
+  window.removeEventListener('mousemove', this.onDragMousemoveHandle)
+  window.removeEventListener('mouseup', this.onDragMouseupHandle)
+  window.removeEventListener('blur', this.onDragMouseupHandle)
+  this.mindMap.off('node_mouseup', this.onDragMouseupHandle)
+  this.mindMap.off('before_set_data', this.cancelDragHandle)
+  this.mindMap.off('view_theme_change', this.cancelDragHandle)
+  this.mindMap.off('beforeDestroy', this.cancelDragHandle)
   document.body.style.cursor = this.dragHandleMousedownBodyCursor
-  this.group.css({
-    cursor: 'default'
-  })
+  if (this.group) this.group.css({ cursor: 'default' })
   this.isDragHandleMousedown = false
   this.dragHandleMousedownX = 0
   this.dragHandleIndex = 0
   this.dragHandleMousedownCustomTextWidth = 0
+}
+
+// 鼠标松开事件
+function onDragMouseupHandle() {
+  if (!this.isDragHandleMousedown) return
+  this.cancelDragHandle()
   this.setData({
     customTextWidth: this.customTextWidth
   })
@@ -120,6 +128,15 @@ function createDragHandleNode() {
       this.dragHandleMousedownBodyCursor = document.body.style.cursor
       this.dragHandleMousedownLeft = this.left
       this.isDragHandleMousedown = true
+      // Only the active handle owns global listeners. Rebuilt and inactive
+      // nodes never keep a window listener or receive every mouse move.
+      window.addEventListener('mousemove', this.onDragMousemoveHandle)
+      window.addEventListener('mouseup', this.onDragMouseupHandle)
+      window.addEventListener('blur', this.onDragMouseupHandle)
+      this.mindMap.on('node_mouseup', this.onDragMouseupHandle)
+      this.mindMap.on('before_set_data', this.cancelDragHandle)
+      this.mindMap.on('view_theme_change', this.cancelDragHandle)
+      this.mindMap.on('beforeDestroy', this.cancelDragHandle)
     })
   })
   return list
@@ -148,6 +165,7 @@ export default {
   initDragHandle,
   onDragMousemoveHandle,
   onDragMouseupHandle,
+  cancelDragHandle,
   createDragHandleNode,
   updateDragHandle
 }

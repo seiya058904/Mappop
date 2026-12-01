@@ -246,7 +246,8 @@ export default {
     imgTitle: 'Title'
   },
   nodeNote: {
-    title: 'Note'
+    title: 'Note',
+    loadError: 'Could not load notes. Try again.'
   },
   nodeTag: {
     title: 'Tag',

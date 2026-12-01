@@ -1,14 +1,12 @@
 <template>
   <Sidebar ref="sidebar" :title="$t('note.title')">
-    <div class="noteContentWrap" ref="noteContentWrap"></div>
+    <div class="noteContentWrap" ref="noteContentWrap" v-loading="loading"></div>
   </Sidebar>
 </template>
 
 <script>
 import Sidebar from './Sidebar.vue'
 import { mapState, mapMutations } from 'vuex'
-import Viewer from '@toast-ui/editor/dist/toastui-editor-viewer'
-import '@toast-ui/editor/dist/toastui-editor-viewer.css'
 
 export default {
   components: {
@@ -21,7 +19,7 @@ export default {
   },
   data() {
     return {
-      editor: null,
+      loading: false,
       node: null
     }
   },
@@ -43,16 +41,23 @@ export default {
   created() {
     this.$bus.$on('node_active', this.onNodeActive)
     this.mindMap.on('node_note_click', this.onNodeNoteClick)
-  },
-  mounted() {
-    this.initEditor()
+    this.mindMap.on('before_set_data', this.onDocumentChange)
   },
   beforeDestroy() {
+    this.node = null
+    if (this.editor) this.editor.destroy()
     this.$bus.$off('node_active', this.onNodeActive)
     this.mindMap.off('node_note_click', this.onNodeNoteClick)
+    this.mindMap.off('before_set_data', this.onDocumentChange)
   },
   methods: {
     ...mapMutations(['setActiveSidebar']),
+
+    onDocumentChange() {
+      this.node = null
+      this.loading = false
+      if (this.activeSidebar === 'noteSidebar') this.setActiveSidebar(null)
+    },
 
     onNodeActive(...args) {
       if (this.activeSidebar !== 'noteSidebar') {
@@ -68,18 +73,24 @@ export default {
       }
     },
 
-    // 初始化编辑器
-    initEditor() {
-      if (!this.editor) {
-        this.editor = new Viewer({
-          el: this.$refs.noteContentWrap
-        })
-      }
-    },
-
-    onNodeNoteClick(node) {
+    async onNodeNoteClick(node) {
       this.node = node
       this.setActiveSidebar('noteSidebar')
+      if (!this.editor) {
+        this.loading = true
+        try {
+          const { default: Viewer } = await import(/* webpackChunkName: "note-viewer" */ '@/utils/noteViewer')
+          if (this.node !== node || this.activeSidebar !== 'noteSidebar') return
+          if (!this.editor) this.editor = new Viewer({ el: this.$refs.noteContentWrap })
+        } catch (error) {
+          if (this.node === node && this.activeSidebar === 'noteSidebar') {
+            this.$message.error(this.$t('nodeNote.loadError'))
+          }
+          return
+        } finally {
+          if (this.node === node) this.loading = false
+        }
+      }
       this.editor.setMarkdown(node.getData('note'))
     }
   }

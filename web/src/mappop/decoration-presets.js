@@ -1,16 +1,7 @@
 // The second collection shares drawing primitives, not one interchangeable box.
 // All measurements are inside the text padding and independent of document data.
-export const branchIndex = node => {
-  if (!node || node.isRoot) return 0
-  let branch = node
-  while (branch.parent && !branch.parent.isRoot) branch = branch.parent
-  return branch.parent ? Math.max(0, branch.parent.children.indexOf(branch)) : 0
-}
-export const branchColor = (node, theme) => {
-  if (!theme.branchPalette || node.isRoot) return theme.border
-  return theme.branchPalette[branchIndex(node) % theme.branchPalette.length]
-}
-export const secondFillFor = (node, theme) => theme.secondPalette ? theme.secondPalette[branchIndex(node) % theme.secondPalette.length] : null
+export const branchColor = (theme, index) =>
+  theme.branchPalette ? theme.branchPalette[index % theme.branchPalette.length] : theme.border
 
 export const decorators = {
   'swiss-type': ({ w, h, root, major, path, rect, theme }) => {

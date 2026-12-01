@@ -26,11 +26,10 @@ class MiniMap {
    * boxWidth：小地图容器的宽度
    * boxHeight：小地图容器的高度
    */
-  calculationMiniMap(boxWidth, boxHeight) {
+  calculationMiniMap(boxWidth, boxHeight, viewportOnly = false) {
     let { svg, rect, origWidth, origHeight, scaleX, scaleY } =
-      this.mindMap.getSvgData({
-        ignoreWatermark: true
-      })
+      (viewportOnly && this.getViewportGeometry()) ||
+      this.mindMap.getSvgData({ ignoreWatermark: true })
     // 计算数据
     const elRect = this.mindMap.elRect
     rect.x -= elRect.left
@@ -91,8 +90,8 @@ class MiniMap {
     Object.keys(viewBoxStyle).forEach(key => {
       viewBoxStyle[key] = viewBoxStyle[key] + 'px'
     })
-    this.removeNodeContent(svg)
-    const svgStr = svg.svg()
+    if (svg) this.removeNodeContent(svg)
+    const svgStr = svg ? svg.svg() : null
     this.currentState = {
       viewBoxStyle: {
         ...viewBoxStyle
@@ -102,10 +101,10 @@ class MiniMap {
       miniMapBoxTop
     }
     return {
-      getImgUrl: async callback => {
+      getImgUrl: svgStr && (async callback => {
         const res = await this.mindMap.doExport.fixSvgStrAndToBlob(svgStr)
         callback(res)
-      },
+      }),
       svgHTML: svgStr, // 小地图html
       viewBoxStyle, // 视图框的位置信息
       miniMapBoxScale, // 视图框的缩放值
@@ -114,13 +113,40 @@ class MiniMap {
     }
   }
 
+  // Undo the viewport scale around the bounds center, as getSvgData does,
+  // without changing the live SVG or copying it.
+  getViewportGeometry() {
+    const { draw, opt, width: origWidth, height: origHeight } = this.mindMap
+    if (opt.openPerformance) return
+    const { a: scaleX, b, c, d: scaleY } = draw.transform()
+    if (b || c || scaleX <= 0 || scaleY <= 0) return
+    const box = draw.rbox()
+    const width = box.width / scaleX
+    const height = box.height / scaleY
+    const dx = (box.width - width) / 2
+    const dy = (box.height - height) / 2
+    const rect = {
+      x: box.x + dx,
+      x2: box.x2 - dx,
+      y: box.y + dy,
+      y2: box.y2 - dy,
+      width,
+      height,
+      ratio: width / height
+    }
+    return { rect, origWidth, origHeight, scaleX, scaleY }
+  }
+
   // 移除节点的内容
-  removeNodeContent(svg) {
+  removeNodeContent(
+    svg,
+    fallbackColor = getVisibleColorFromTheme(this.mindMap.themeConfig)
+  ) {
     if (svg.hasClass('smm-node')) {
       let shape = svg.findOne('.smm-node-shape')
       let fill = shape.attr('fill')
       if (isWhite(fill) || isTransparent(fill)) {
-        shape.attr('fill', getVisibleColorFromTheme(this.mindMap.themeConfig))
+        shape.attr('fill', fallbackColor)
       }
       svg.clear()
       svg.add(shape)
@@ -129,7 +155,7 @@ class MiniMap {
     let children = svg.children()
     if (children && children.length > 0) {
       children.forEach(node => {
-        this.removeNodeContent(node)
+        this.removeNodeContent(node, fallbackColor)
       })
     }
   }

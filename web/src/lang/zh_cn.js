@@ -235,7 +235,8 @@ export default {
     imgTitle: '图片标题'
   },
   nodeNote: {
-    title: '备注'
+    title: '备注',
+    loadError: '无法加载备注，请重试。'
   },
   nodeTag: {
     title: '标签',

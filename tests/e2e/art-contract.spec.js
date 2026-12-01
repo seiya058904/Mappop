@@ -100,6 +100,95 @@ test('500-node map remains editable, collapsible and zoomable through all regist
   expect(errors).toEqual([])
 })
 
+test('leaf edits reuse decorations and standalone snapshots embed the active fonts', async ({ page }) => {
+  await page.goto('/')
+  await mapReady(page)
+  const metro = themes.find(theme => theme.slug === 'metro-transit')
+  const result = await page.evaluate(async root => {
+    const map = document.querySelector('.editContainer').__vue__.mindMap
+    const switchTo = async slug => {
+      map.setTheme(`mappop-${slug}`)
+      await map.waitForArtTheme()
+    }
+    map.setFullData({ root, layout: 'logicalStructure' })
+    await switchTo('metro-transit')
+    const defs = map.svg.node.querySelector('[data-mappop-defs]')
+    const [from, to] = map.renderer.root.children
+    const edited = from.children[0]
+    const untouched = to.children[0]
+    const decoration = node => node.group.node.querySelector('[data-mappop-decoration]')
+    const beforeEdit = decoration(edited)
+    const beforeUntouched = decoration(untouched)
+    map.execCommand('SET_NODE_TEXT', edited, '更新想法 · Edited idea')
+    await map.waitForArtTheme()
+    const colorBefore = decoration(edited).querySelector('circle').getAttribute('stroke')
+    const editRebuilt = decoration(edited) !== beforeEdit
+    const decorationReused = decoration(untouched) === beforeUntouched
+    map.execCommand('MOVE_NODE_TO', edited, to)
+    await map.waitForArtTheme()
+    const colorAfter = decoration(edited).querySelector('circle').getAttribute('stroke')
+    const liveFont = map.svg.node.querySelector('[data-mappop-font]').textContent
+    const svgSnapshot = map.getSvgData().svgHTML
+    return {
+      editRebuilt, decorationReused, colorBefore, colorAfter,
+      defsReused: map.svg.node.querySelector('[data-mappop-defs]') === defs,
+      dedicatedFontFace: liveFont === '' && svgSnapshot.includes('src:url("data:font/woff2;base64,')
+    }
+  }, artMap)
+  expect(result).toEqual({
+    editRebuilt: true, decorationReused: true, defsReused: true,
+    colorBefore: metro.branchPalette[0], colorAfter: metro.branchPalette[1],
+    dedicatedFontFace: true
+  })
+})
+
+test('native gradients and arrow markers stay valid across warm themes and standalone export', async ({ page }) => {
+  await page.goto('/')
+  await mapReady(page)
+  const results = await page.evaluate(async () => {
+    const map = document.querySelector('.editContainer').__vue__.mindMap
+    await map.waitForArtTheme()
+    const root = map.getData()
+    root.data.gradientStyle = true
+    map.setFullData({ root, theme: { config: { showLineMarker: true } } })
+    await map.waitForArtTheme()
+    const read = svg => {
+      const ids = new Set([...svg.querySelectorAll('defs [id]')].map(el => el.id))
+      const gradients = [...svg.querySelectorAll('.smm-node-shape[fill^="url("]')]
+      const markers = [...svg.querySelectorAll('path[marker-end^="url("]')]
+      const resolves = (nodes, attr) => nodes.length > 0 && nodes.every(el => {
+        const id = el.getAttribute(attr).match(/url\(#([^)]*)\)/)?.[1]
+        return ids.has(id)
+      })
+      return {
+        gradients: resolves(gradients, 'fill'),
+        markers: resolves(markers, 'marker-end'),
+        native: svg.querySelector('defs').childElementCount
+      }
+    }
+    const renders = []
+    for (const value of ['mappop-pixel-arcade', 'mappop-celestial-atlas', 'mappop-pixel-arcade', 'default']) {
+      map.setTheme(value)
+      await map.waitForArtTheme()
+      const snapshot = new DOMParser().parseFromString(map.getSvgData().svgHTML, 'image/svg+xml')
+      renders.push([read(map.svg.node), read(snapshot)])
+    }
+    for (let i = 0; i < 2; i++) {
+      map.reRender()
+      await map.waitForArtTheme()
+      const snapshot = new DOMParser().parseFromString(map.getSvgData().svgHTML, 'image/svg+xml')
+      renders.push([read(map.svg.node), read(snapshot)])
+    }
+    return renders
+  })
+  const [original] = results
+  expect(original[0].native).toBeGreaterThan(1)
+  for (const [live, snapshot] of results) {
+    expect(live).toEqual({ gradients: true, markers: true, native: original[0].native })
+    expect(snapshot).toEqual(live)
+  }
+})
+
 test('all Chinese display faces render local glyphs and long multiline labels without clipping', async ({ page }) => {
   test.setTimeout(120000)
   await page.goto('/')

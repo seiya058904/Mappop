@@ -152,7 +152,6 @@
 import xmind from 'simple-mind-map/src/parse/xmind.js'
 import { mapMutations } from 'vuex'
 import Vue from 'vue'
-import { parseMarkdownImport } from '@/utils/markdownImport.mjs'
 import {
   IMPORT_BYTES,
   normalizeDocument,
@@ -279,10 +278,11 @@ export default {
       if (!type) throw new Error('invalidDocument')
       let result = { warnings: [], multipleRoots: false }
       if (type[1].toLowerCase() === 'md') {
-        result = parseMarkdownImport(
-          await file.text(),
-          name.replace(/\.[^.]+$/, '')
-        )
+        const [{ parseMarkdownImport }, text] = await Promise.all([
+          import(/* webpackChunkName: "import-markdown" */ '@/utils/markdownImport.mjs'),
+          file.text()
+        ])
+        result = parseMarkdownImport(text, name.replace(/\.[^.]+$/, ''))
       } else if (type[1].toLowerCase() === 'xmind') {
         result.data = await xmind.parseXmindFile(file, content => {
           if (!isCurrent()) throw new Error('cancel')

@@ -1,7 +1,9 @@
 const { test, expect } = require('@playwright/test')
 const fs = require('node:fs')
 const toolbar = (page, text) => page.locator('.toolbarBtn').filter({ hasText: new RegExp(`^${text}$`) }).first()
-const liveRoot = page => page.evaluate(() => document.querySelector('.editContainer').__vue__.mindMap.getData().data.text)
+const liveRoot = page => page.evaluate(() =>
+  document.querySelector('.editContainer')?.__vue__?.mindMap?.getData()?.data.text || ''
+)
 const savedRoot = page => page.evaluate(() => JSON.parse(localStorage.getItem('SIMPLE_MIND_MAP_DATA')).root.data.text)
 async function ready(page) {
   await page.goto('/')
@@ -140,6 +142,12 @@ test('native browser file handles flush pending edits to the original file befor
   await toolbar(page, 'Open file').click()
   await expect.poll(() => liveRoot(page)).toContain('Native file A')
   await expect(page.locator('.el-loading-mask')).toHaveCount(0)
+  // Exercise a switch before the editor's throttled history event has reached
+  // the persistence layer, independent of host speed.
+  await page.evaluate(() => {
+    const { command } = document.querySelector('.editContainer').__vue__.mindMap
+    command.addHistory = () => {}
+  })
   await editRoot(page, 'Latest native A')
   await page.evaluate(() => { window.nativeNextFile = 'B' })
   await toolbar(page, 'Open file').click()

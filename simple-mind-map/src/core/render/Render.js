@@ -501,6 +501,19 @@ class Render {
 
   // 清空节点缓存池
   clearCache() {
+    // Node gradients and line markers live in the SVG root definitions.
+    // Clearing the drawing groups alone leaves these definitions attached.
+    const nodes = new Set([
+      ...Object.values(this.nodeCache),
+      ...Object.values(this.lastNodeCache)
+    ])
+    for (const node of nodes) {
+      node.cancelDragHandle()
+      node.style.onRemove()
+      for (const { generalizationNode } of node._generalizationList) {
+        if (generalizationNode) generalizationNode.style.onRemove()
+      }
+    }
     this.layout.lru.clear()
     this.nodeCache = {}
     this.lastNodeCache = {}

@@ -1,5 +1,5 @@
 import Base from './Base'
-import { walk, asyncRun, getNodeIndexInNodeList } from '../utils'
+import { walk, asyncRun } from '../utils'
 import { CONSTANTS } from '../constants/constant'
 
 //  逻辑结构图
@@ -107,54 +107,14 @@ class LogicalStructure extends Base {
 
   //  调整节点top
   adjustTopValue() {
-    walk(
-      this.root,
-      null,
-      (node, parent, isRoot, layerIndex) => {
-        if (!node.getData('expand')) {
-          return
-        }
-        // 判断子节点所占的高度之和是否大于该节点自身，大于则需要调整位置
-        let difference =
-          node.childrenAreaHeight2 -
-          this.getMarginY(layerIndex + 1) * 2 -
-          node.height
-        if (difference > 0) {
-          this.updateBrothers(node, difference / 2)
-        }
-      },
-      null,
-      true
-    )
-  }
-
-  //  更新兄弟节点的top
-  updateBrothers(node, addHeight) {
-    if (node.parent) {
-      let childrenList = node.parent.children
-      let index = getNodeIndexInNodeList(node, childrenList)
-      childrenList.forEach((item, _index) => {
-        if (item.uid === node.uid || item.hasCustomPosition()) {
-          // 适配自定义位置
-          return
-        }
-        let _offset = 0
-        // 上面的节点往上移
-        if (_index < index) {
-          _offset = -addHeight
-        } else if (_index > index) {
-          // 下面的节点往下移
-          _offset = addHeight
-        }
-        item.top += _offset
-        // 同步更新子节点的位置
-        if (item.children && item.children.length) {
-          this.updateChildren(item.children, 'top', _offset)
-        }
-      })
-      // 更新父节点的位置
-      this.updateBrothers(node.parent, addHeight)
-    }
+    this.adjustSiblingPositions('top', (node, depth) => {
+      if (!node.getData('expand')) return 0
+      const difference =
+        node.childrenAreaHeight2 -
+        this.getMarginY(depth + 1) * 2 -
+        node.height
+      return difference > 0 ? difference / 2 : 0
+    })
   }
 
   //  绘制连线，连接该节点到其子节点

@@ -374,15 +374,17 @@ class Export {
 
   //  导出为pdf
   async pdf(name, transparent = false, fitBg = false) {
-    if (!this.mindMap.doExportPDF) {
+    const plugin = this.mindMap.doExportPDF
+    if (!plugin) {
       throw new Error('请注册ExportPDF插件')
     }
-    const img = await this.png(name, transparent, null, fitBg)
-    // 使用jspdf库
-    // await this.mindMap.doExportPDF.pdf(name, img)
-    // 使用pdf-lib库
-    const res = await this.mindMap.doExportPDF.pdf(img)
-    return res
+    // Start the optional PDF module while the raster export is being prepared.
+    const library = plugin.preparePdf?.()
+    const [img] = await Promise.all([
+      this.png(name, transparent, null, fitBg),
+      library
+    ])
+    return plugin.pdf(img)
   }
 
   // 导出为xmind

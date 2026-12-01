@@ -240,7 +240,8 @@ export default {
     imgTitle: 'Tiêu đề'
   },
   nodeNote: {
-    title: 'Ghi chú'
+    title: 'Ghi chú',
+    loadError: 'Không thể tải ghi chú. Hãy thử lại.'
   },
   nodeTag: {
     title: 'Thẻ',

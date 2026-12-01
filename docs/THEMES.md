@@ -84,10 +84,12 @@ The visual layer uses `defineTheme()`, hierarchy tokens and small deterministic
 SVG decorations. It never writes style into node data. All original `mappop-*`
 IDs remain valid. Explicit node shape/fill/border/padding overrides and retained
 custom theme geometry suppress additional decoration on the affected nodes.
-The upstream engine, Vue 2 framework, layouts, API and storage service are unchanged.
+Artwork uses the editor's existing layout and export paths.
 
-There is one SVG defs group and one active embedded-font style per map. Filters
-are limited to title tiers; leaves never receive a shadow filter. Pattern artwork
+The editor reuses one SVG defs group for the active theme and keeps decorations
+for unchanged node shapes. It registers local fonts for live rendering and
+embeds the active faces in detached SVG snapshots. Filters are limited to title
+tiers; leaves never receive a shadow filter. Pattern artwork
 is original local vector geometry. Hover motion is decorative only and respects
 `prefers-reduced-motion`; export stays static. See [font licenses](../web/public/mappop/fonts/ART-FONTS.md).
 

@@ -102,6 +102,7 @@ class AssociativeLine {
     // 节点拖拽事件
     this.mindMap.on('node_dragging', this.onNodeDragging)
     this.mindMap.on('node_dragend', this.onNodeDragend)
+    this.mindMap.on('node_dragcancel', this.onNodeDragend)
     // 拖拽控制点
     this.mindMap.on('mouseup', this.onControlPointMouseup)
     // 缩放事件
@@ -122,6 +123,7 @@ class AssociativeLine {
     this.mindMap.off('mousemove', this.onMousemove)
     this.mindMap.off('node_dragging', this.onNodeDragging)
     this.mindMap.off('node_dragend', this.onNodeDragend)
+    this.mindMap.off('node_dragcancel', this.onNodeDragend)
     this.mindMap.off('mouseup', this.onControlPointMouseup)
     this.mindMap.off('scale', this.onScale)
     this.mindMap.off('beforeDestroy', this.onBeforeDestroy)

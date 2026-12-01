@@ -1,5 +1,5 @@
 import Base from './Base'
-import { walk, asyncRun, getNodeIndexInNodeList } from '../utils'
+import { walk, asyncRun } from '../utils'
 
 //  组织结构图
 // 和逻辑结构图基本一样，只是方向变成向下生长，所以先计算节点的top，后计算节点的left、最后调整节点的left即可
@@ -103,54 +103,14 @@ class OrganizationStructure extends Base {
 
   //  调整节点left
   adjustLeftValue() {
-    walk(
-      this.root,
-      null,
-      (node, parent, isRoot, layerIndex) => {
-        if (!node.getData('expand')) {
-          return
-        }
-        // 判断子节点所占的宽度之和是否大于该节点自身，大于则需要调整位置
-        let difference =
-          node.childrenAreaWidth2 -
-          this.getMarginY(layerIndex + 1) * 2 -
-          node.width
-        if (difference > 0) {
-          this.updateBrothers(node, difference / 2)
-        }
-      },
-      null,
-      true
-    )
-  }
-
-  //  更新兄弟节点的left
-  updateBrothers(node, addWidth) {
-    if (node.parent) {
-      let childrenList = node.parent.children
-      let index = getNodeIndexInNodeList(node, childrenList)
-      childrenList.forEach((item, _index) => {
-        if (item.hasCustomPosition()) {
-          // 适配自定义位置
-          return
-        }
-        let _offset = 0
-        // 上面的节点往上移
-        if (_index < index) {
-          _offset = -addWidth
-        } else if (_index > index) {
-          // 下面的节点往下移
-          _offset = addWidth
-        }
-        item.left += _offset
-        // 同步更新子节点的位置
-        if (item.children && item.children.length) {
-          this.updateChildren(item.children, 'left', _offset)
-        }
-      })
-      // 更新父节点的位置
-      this.updateBrothers(node.parent, addWidth)
-    }
+    this.adjustSiblingPositions('left', (node, depth) => {
+      if (!node.getData('expand')) return 0
+      const difference =
+        node.childrenAreaWidth2 -
+        this.getMarginY(depth + 1) * 2 -
+        node.width
+      return difference > 0 ? difference / 2 : 0
+    })
   }
 
   //  绘制连线，连接该节点到其子节点

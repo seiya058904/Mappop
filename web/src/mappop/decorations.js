@@ -1,6 +1,6 @@
 // Small, deterministic SVG geometry. No canvas-only effects, DOM text replacement,
 // random paths, hit targets or data mutations. Exports clone the same SVG.
-import { decorators, branchColor, branchIndex, secondFillFor } from './decoration-presets'
+import { decorators, branchColor } from './decoration-presets'
 import { signatureDecorators } from './decoration-signature'
 const NS = 'http://www.w3.org/2000/svg'
 export const svgElement = (tag, attrs = {}) => {
@@ -46,25 +46,56 @@ export function addArtDefs(defs, theme, id) {
 const customKeys = ['shape', 'fillColor', 'borderColor', 'borderWidth', 'borderRadius', 'gradientStyle', 'paddingX', 'paddingY']
 // Title-tier shadows stay off for themes whose identity is flat print.
 const flatThemes = ['zen-japan', 'ink-wash', 'blueprint-lab', 'bauhaus-geometry', 'vintage-editorial']
-export function addDecoration(node, theme, id) {
+const decorations = new WeakMap()
+export function clearArtDecorations(svg) {
+  svg.querySelectorAll('[data-mappop-decoration]').forEach(el => {
+    decorations.delete(el.parentNode)
+    el.remove()
+  })
+  svg.querySelectorAll('[data-mappop-filter]').forEach(el => {
+    el.removeAttribute('filter')
+    el.removeAttribute('data-mappop-filter')
+  })
+}
+
+export function addDecoration(node, theme, id, index, config) {
   const shape = node.shapeNode && node.shapeNode.node
   const group = node.group && node.group.node
   if (!shape || !group) return
-  group.querySelectorAll('[data-mappop-decoration]').forEach(el => el.remove())
+
+  const root = node.isRoot
+  const depth = node.layerIndex
+  const major = depth < 2
+  const level = root ? 'root' : major ? 'second' : 'node'
+  const leaf = !root && !(node.children && node.children.length)
+  const left = node.dir === 'left'
+  // Explicit user geometry wins, including a retained global custom theme.
+  const levelConfig = config[level]
+  const data = node.getData()
+  const custom = customKeys.some(key => data[key] !== undefined || config[key] !== undefined || (levelConfig && levelConfig[key] !== undefined))
+  const previous = decorations.get(group)
+  // The engine replaces the shape on layout or style changes. A branch move
+  // can reuse the shape while changing the color, direction or leaf status.
+  if (!custom && previous && previous.shape === shape && previous.theme === theme &&
+      previous.id === id && previous.index === index && previous.depth === depth &&
+      previous.leaf === leaf && previous.left === left && previous.width === node.width &&
+      previous.height === node.height && previous.overlay.parentNode === group) return
+
+  if (previous) {
+    previous.overlay.remove()
+    previous.backing.forEach(el => el.remove())
+    decorations.delete(group)
+  }
   if (shape.hasAttribute('data-mappop-filter')) {
     shape.removeAttribute('filter')
     shape.removeAttribute('data-mappop-filter')
   }
-  const level = node.isRoot ? 'root' : node.layerIndex === 1 ? 'second' : 'node'
-  const config = node.mindMap.getCustomThemeConfig()
-  // Explicit user geometry wins, including a retained global custom theme.
-  if (customKeys.some(key => node.getData(key) !== undefined || config[key] !== undefined || (config[level] && config[level][key] !== undefined))) return
-  const w = Math.max(12, node.width - node.getBorderWidth())
-  const h = Math.max(12, node.height - node.getBorderWidth())
-  const root = node.isRoot
-  const major = node.layerIndex < 2
-  const color = branchColor(node, theme)
-  const index = branchIndex(node)
+  if (custom) return
+
+  const borderWidth = node.getBorderWidth()
+  const w = Math.max(12, node.width - borderWidth)
+  const h = Math.max(12, node.height - borderWidth)
+  const color = root ? theme.border : branchColor(theme, index)
   const decoration = svgElement('g', {
     'data-mappop-decoration': theme.slug, 'pointer-events': 'none', 'aria-hidden': 'true',
     fill: 'none', stroke: theme.accent, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
@@ -73,22 +104,21 @@ export function addDecoration(node, theme, id) {
   const rect = attrs => decoration.appendChild(svgElement('rect', attrs))
   const circle = attrs => decoration.appendChild(svgElement('circle', attrs))
   const outline = d => { if (shape.tagName.toLowerCase() === 'path') shape.setAttribute('d', d) }
-  const backing = (d, fill) => group.insertBefore(svgElement('path', { d, fill, stroke: 'none', 'pointer-events': 'none', 'data-mappop-decoration': theme.slug }), shape)
-  // Render-time per-branch color; never written to node data.
-  if (level === 'second') {
-    const fill = secondFillFor(node, theme)
-    if (fill) shape.setAttribute('fill', fill)
+  const backingNodes = []
+  const backing = (d, fill) => {
+    const backingNode = svgElement('path', { d, fill, stroke: 'none', 'pointer-events': 'none', 'data-mappop-decoration': theme.slug })
+    group.insertBefore(backingNode, shape)
+    backingNodes.push(backingNode)
   }
+  // Render-time per-branch color; never written to node data.
+  if (level === 'second' && theme.secondPalette) shape.setAttribute('fill', theme.secondPalette[index % theme.secondPalette.length])
   if (theme.branchStroke && major && !root) shape.setAttribute('stroke', color)
   // A shared filter only on title tiers, never hundreds of leaf filters.
   if (major && theme.shadow.slice(1).some(value => value !== 0) && !flatThemes.includes(theme.slug)) {
     shape.setAttribute('filter', `url(#${id})`)
     shape.setAttribute('data-mappop-filter', 'true')
   }
-  const depth = node.layerIndex
-  const leaf = !root && !(node.children && node.children.length)
   // Marks drawn at x≈0 face the parent; mirror them on the left of a mindMap.
-  const left = node.dir === 'left'
   const side = () => decoration.appendChild(svgElement('g', left ? { transform: `matrix(-1 0 0 1 ${w} 0)` } : {}))
   const tools = { w, h, root, major, level, depth, leaf, left, side, node, shape, path, rect, circle, outline, backing, theme, id, color, index, decoration, svgElement, shade }
   const decorate = decorators[theme.slug] || signatureDecorators[theme.slug]
@@ -242,4 +272,8 @@ export function addDecoration(node, theme, id) {
   }
   // Behind text, icons and controls; nothing intercepts pointer events.
   group.insertBefore(decoration, shape.nextSibling)
+  decorations.set(group, {
+    shape, theme, id, index, depth, leaf, left,
+    width: node.width, height: node.height, overlay: decoration, backing: backingNodes
+  })
 }

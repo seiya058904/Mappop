@@ -1,5 +1,5 @@
 import Base from './Base'
-import { walk, asyncRun, getNodeIndexInNodeList } from '../utils'
+import { walk, asyncRun } from '../utils'
 import { CONSTANTS } from '../constants/constant'
 
 //  思维导图
@@ -148,60 +148,20 @@ class MindMap extends Base {
 
   //  调整节点top
   adjustTopValue() {
-    walk(
-      this.root,
-      null,
-      (node, parent, isRoot, layerIndex) => {
-        if (!node.getData('expand')) {
-          return
-        }
-        // 判断子节点所占的高度之和是否大于该节点自身，大于则需要调整位置
-        let base = this.getMarginY(layerIndex + 1) * 2 + node.height
-        let leftDifference = node.leftChildrenAreaHeight2 - base
-        let rightDifference = node.rightChildrenAreaHeight2 - base
-        if (leftDifference > 0 || rightDifference > 0) {
-          this.updateBrothers(node, leftDifference / 2, rightDifference / 2)
-        }
+    const left = CONSTANTS.LAYOUT_GROW_DIR.LEFT
+    this.adjustSiblingPositions(
+      'top',
+      (node, depth) => {
+        if (!node.getData('expand')) return 0
+        const base = this.getMarginY(depth + 1) * 2 + node.height
+        const leftDifference = node.leftChildrenAreaHeight2 - base
+        const rightDifference = node.rightChildrenAreaHeight2 - base
+        if (!(leftDifference > 0 || rightDifference > 0)) return 0
+        return (node.dir === left ? leftDifference : rightDifference) / 2
       },
-      null,
-      true
+      // Only the root's children can grow in different directions.
+      node => node.dir
     )
-  }
-
-  //  更新兄弟节点的top
-  updateBrothers(node, leftAddHeight, rightAddHeight) {
-    if (node.parent) {
-      // 过滤出和自己同方向的节点
-      let childrenList = node.parent.children.filter(item => {
-        return item.dir === node.dir
-      })
-      let index = getNodeIndexInNodeList(node, childrenList)
-      childrenList.forEach((item, _index) => {
-        if (item.hasCustomPosition()) {
-          // 适配自定义位置
-          return
-        }
-        let _offset = 0
-        let addHeight =
-          item.dir === CONSTANTS.LAYOUT_GROW_DIR.LEFT
-            ? leftAddHeight
-            : rightAddHeight
-        // 上面的节点往上移
-        if (_index < index) {
-          _offset = -addHeight
-        } else if (_index > index) {
-          // 下面的节点往下移
-          _offset = addHeight
-        }
-        item.top += _offset
-        // 同步更新子节点的位置
-        if (item.children && item.children.length) {
-          this.updateChildren(item.children, 'top', _offset)
-        }
-      })
-      // 更新父节点的位置
-      this.updateBrothers(node.parent, leftAddHeight, rightAddHeight)
-    }
   }
 
   //  绘制连线，连接该节点到其子节点

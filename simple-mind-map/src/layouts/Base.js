@@ -376,6 +376,51 @@ class Base {
     return this.rootNodeCenterOffset
   }
 
+  // Sum each branch's extra space, then shift each sibling subtree once.
+  adjustSiblingPositions(position, getExtraSpace, getRootChildGroup) {
+    const branchSpace = new Map()
+    const collect = (node, depth) => {
+      let total = getExtraSpace(node, depth)
+      for (const child of node.children) {
+        total += collect(child, depth + 1)
+      }
+      branchSpace.set(node, total)
+      return total
+    }
+    const shift = (siblings, inheritedOffset) => {
+      let before = 0
+      let after = 0
+      for (const child of siblings) {
+        after += branchSpace.get(child)
+      }
+      for (const child of siblings) {
+        const space = branchSpace.get(child)
+        after -= space
+        // A manual node receives its ancestor's shift in the layout
+        // position, but neither sibling shifts nor further propagation.
+        const manual = child.hasCustomPosition()
+        const offset = manual
+          ? inheritedOffset
+          : inheritedOffset + before - after
+        if (offset) child[position] += offset
+        if (child.children.length) shift(child.children, manual ? 0 : offset)
+        before += space
+      }
+    }
+    collect(this.root, 0)
+    if (getRootChildGroup) {
+      const groups = new Map()
+      for (const child of this.root.children) {
+        const group = getRootChildGroup(child)
+        if (!groups.has(group)) groups.set(group, [])
+        groups.get(group).push(child)
+      }
+      for (const siblings of groups.values()) shift(siblings, 0)
+    } else {
+      shift(this.root.children, 0)
+    }
+  }
+
   //  更新子节点属性
   updateChildren(children, prop, offset) {
     children.forEach(item => {
@@ -664,7 +709,13 @@ class Base {
 
   // 设置连线样式
   setLineStyle(style, line, path, childNode) {
-    line.plot(this.transformPath(path))
+    const transformedPath = this.transformPath(path)
+    if (
+      typeof transformedPath !== 'string' ||
+      line.node.getAttribute('d') !== transformedPath
+    ) {
+      line.plot(transformedPath)
+    }
     style && style(line, childNode, true)
   }
 

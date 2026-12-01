@@ -49,6 +49,67 @@ test('original editor: keyboard insertion, text editing, undo/redo and saved rel
   expect(errors).toEqual([])
 })
 
+test('cold node notes load on demand, save, and render in the viewer', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await openEditor(page)
+  await expect(page.locator('.toastui-editor-contents')).toHaveCount(0)
+  const target = node(page, 'Capture a thought')
+  await target.click()
+  await toolbar(page, 'Note').click()
+  const dialog = page.locator('.nodeNoteDialog')
+  const editor = dialog.locator('.toastui-editor-md-container [contenteditable=true]')
+  await editor.fill('**A saved note**')
+  await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+  const icon = target.locator('.smm-node-note')
+  await expect(icon).toHaveCount(1)
+  await icon.hover()
+  await expect(page.locator('.noteContentViewer strong')).toHaveText('A saved note')
+  await icon.click()
+  await expect(page.locator('.sidebarContainer.show .noteContentWrap strong')).toHaveText('A saved note')
+  await expect.poll(async () => JSON.stringify(await saved(page))).toContain('A saved note')
+  expect(errors).toEqual([])
+})
+
+test('a cold XMind export can be imported through the document preview', async ({ page }) => {
+  await openEditor(page)
+  const archive = await page.evaluate(async () => {
+    const map = document.querySelector('.editContainer').__vue__.mindMap
+    const url = await map.export('xmind', false, 'Round trip')
+    return Array.from(new Uint8Array(await fetch(url).then(response => response.arrayBuffer())))
+  })
+  expect(archive.slice(0, 4)).toEqual([80, 75, 3, 4])
+  await toolbar(page, 'Import').click()
+  const dialog = page.locator('.nodeImportDialog')
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'round-trip.xmind',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(archive)
+  })
+  await expect(dialog.locator('.importPreview')).toContainText('Make room for ideas')
+  await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(dialog.locator('.el-dialog')).not.toBeVisible()
+  await expect(page.locator('.smm-node')).toHaveCount(10)
+  await expect(node(page, 'Capture a thought')).toBeVisible()
+})
+
+test('legacy XMind 8 XML opens through the same import preview', async ({ page }) => {
+  const JSZip = require('../../simple-mind-map/node_modules/jszip')
+  const zip = new JSZip()
+  zip.file('content.xml', '<xmap-content><sheet><topic><title>Older map</title><children><topics type="attached"><topic><title>Legacy branch</title></topic></topics></children></topic></sheet></xmap-content>')
+  await openEditor(page)
+  await toolbar(page, 'Import').click()
+  const dialog = page.locator('.nodeImportDialog')
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'legacy.xmind',
+    mimeType: 'application/zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' })
+  })
+  await expect(dialog.locator('.importPreview')).toContainText('Older map')
+  await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(node(page, 'Legacy branch')).toBeVisible()
+})
+
 test('original rich content: image, associative line, layout and drag', async ({ page }) => {
   await openEditor(page)
   await node(page, 'Capture a thought').click()

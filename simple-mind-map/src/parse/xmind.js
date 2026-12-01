@@ -1,5 +1,3 @@
-import JSZip from 'jszip'
-import xmlConvert from 'xml-js'
 import { getTextFromHtml, isUndef } from '../utils/index'
 import {
   getSummaryText,
@@ -15,36 +13,24 @@ import {
 } from '../utils/xmind'
 
 //  解析.xmind文件
-const parseXmindFile = (file, handleMultiCanvas) => {
-  return new Promise((resolve, reject) => {
-    JSZip.loadAsync(file).then(
-      async zip => {
-        try {
-          let content = ''
-          let jsonFile = zip.files['content.json']
-          let xmlFile = zip.files['content.xml'] || zip.files['/content.xml']
-          if (jsonFile) {
-            let json = await jsonFile.async('string')
-            content = await transformXmind(json, zip.files, handleMultiCanvas)
-          } else if (xmlFile) {
-            let xml = await xmlFile.async('string')
-            let json = xmlConvert.xml2json(xml)
-            content = transformOldXmind(json)
-          }
-          if (content) {
-            resolve(content)
-          } else {
-            reject(new Error('解析失败'))
-          }
-        } catch (error) {
-          reject(error)
-        }
-      },
-      e => {
-        reject(e)
-      }
-    )
-  })
+const loadZip = () => import(/* webpackChunkName: "xmind-zip" */ 'jszip')
+
+const parseXmindFile = async (file, handleMultiCanvas) => {
+  const { default: JSZip } = await loadZip()
+  const { files } = await JSZip.loadAsync(file)
+  const jsonFile = files['content.json']
+  if (jsonFile) {
+    return transformXmind(await jsonFile.async('string'), files, handleMultiCanvas)
+  }
+  const xmlFile = files['content.xml'] || files['/content.xml']
+  if (xmlFile) {
+    const [{ default: xmlConvert }, xml] = await Promise.all([
+      import(/* webpackChunkName: "xmind-legacy" */ 'xml-js'),
+      xmlFile.async('string')
+    ])
+    return transformOldXmind(xmlConvert.xml2json(xml))
+  }
+  throw new Error('解析失败')
 }
 
 //  转换xmind数据
@@ -222,6 +208,7 @@ const transformOldXmind = content => {
 // 数据转换为xmind文件
 // 直接转换为最新版本的xmind文件 2023.09.11172
 const transformToXmind = async (data, name) => {
+  const { default: JSZip } = await loadZip()
   const id = 'simpleMindMap_' + Date.now()
   const imageList = []
   // 转换核心数据

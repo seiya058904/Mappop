@@ -236,7 +236,8 @@ export default {
     imgTitle: '圖片標題'
   },
   nodeNote: {
-    title: '備註'
+    title: '備註',
+    loadError: '無法載入備註，請再試一次。'
   },
   nodeTag: {
     title: '標籤',
