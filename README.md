@@ -1,15 +1,15 @@
+<p align="center">
+  <a href="https://mappop.seiya-api.workers.dev" title="Open the Mappop editor">
+    <img src="docs/assets/banner.svg" alt="Mappop — A pink central idea branches into six colorful thought nodes." width="100%" />
+  </a>
+</p>
+
 <a id="top"></a>
 
 <h1 align="center">Mappop</h1>
 
 <p align="center">
   <strong>Mind mapping, with a little more character.</strong>
-</p>
-
-<p align="center">
-  <a href="https://mappop.seiya-api.workers.dev" title="Open the Mappop editor">
-    <img src="docs/assets/banner.svg" alt="Mappop — Make room for ideas. One canvas, forty ways to see the world." width="100%" />
-  </a>
 </p>
 
 <div align="center">
