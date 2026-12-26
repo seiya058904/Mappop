@@ -123,7 +123,7 @@ test('leaving commits unfinished browser text without warning after a successful
   await expect.poll(() => liveRoot(page)).toContain('Keep this unfinished browser text')
 })
 
-test('native browser file handles flush pending edits to the original file before switching', async ({ page }) => {
+async function nativeFiles(page) {
   await ready(page)
   await page.evaluate(async () => {
     const directory = await navigator.storage.getDirectory()
@@ -142,6 +142,27 @@ test('native browser file handles flush pending edits to the original file befor
   await toolbar(page, 'Open file').click()
   await expect.poll(() => liveRoot(page)).toContain('Native file A')
   await expect(page.locator('.el-loading-mask')).toHaveCount(0)
+}
+
+test('reopening the same file through a fresh handle reads the last edit before continuing', async ({ page }) => {
+  await nativeFiles(page)
+  await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory()
+    window.showOpenFilePicker = async () => [await dir.getFileHandle('A.smm')]
+    const map = document.querySelector('.editContainer').__vue__.mindMap
+    map.command.addHistory = () => {}
+    map.on('set_data', () => { window.fileReopened = true })
+  })
+  await editRoot(page, 'Keep the last edit')
+  await toolbar(page, 'Open file').click()
+  await page.waitForFunction(() => window.fileReopened)
+  await expect(page.locator('.el-loading-mask')).toHaveCount(0)
+  expect(await liveRoot(page)).toContain('Keep the last edit')
+  expect(await page.evaluate(async () => JSON.parse(await (await window.nativeHandles.A.getFile()).text()).data.text)).toContain('Keep the last edit')
+})
+
+test('native browser file handles flush pending edits to the original file before switching', async ({ page }) => {
+  await nativeFiles(page)
   // Exercise a switch before the editor's throttled history event has reached
   // the persistence layer, independent of host speed.
   await page.evaluate(() => {
@@ -239,6 +260,27 @@ test('file import previews, cancels safely, and restores either document through
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('MAPPOP_PRE_IMPORT_BACKUP')).root.data.text)).toContain('Replacement')
 })
 
+test('importing from a local file keeps the file and the displaced browser draft recoverable', async ({ page }) => {
+  await ready(page); await fakeFiles(page)
+  await editRoot(page, 'Browser research')
+  await expect.poll(() => savedRoot(page)).toContain('Browser research')
+  await toolbar(page, 'Open file').click()
+  await expect.poll(() => liveRoot(page)).toContain('File A')
+  await expect(page.locator('.el-loading-mask')).toHaveCount(0)
+  await editRoot(page, 'Latest file notes')
+  await importFile(page, '# Incoming\n## Branch')
+  expect(await savedRoot(page)).toContain('Incoming')
+  expect(await page.evaluate(() => JSON.parse(window.fixtureFiles.A).root.data.text)).toContain('Latest file notes')
+  await page.reload()
+  await expect.poll(() => liveRoot(page)).toContain('Incoming')
+  await toolbar(page, 'Import').click()
+  await page.getByRole('button', { name: 'Restore pre-import backup' }).click()
+  await page.getByRole('button', { name: 'Restore', exact: true }).click()
+  await expect(page.locator('.nodeImportDialog .el-dialog')).not.toBeVisible()
+  expect(await liveRoot(page)).toContain('Browser research')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('MAPPOP_PRE_IMPORT_BACKUP')).root.data.text)).toContain('Incoming')
+})
+
 test('invalid input or failed backup does not detach an open file or replace its content', async ({ page }) => {
   await ready(page); await fakeFiles(page)
   await toolbar(page, 'Open file').click()
@@ -282,6 +324,72 @@ test('Markdown preserves multiple roots and requires acknowledgement of unsuppor
   await expect(dialog.getByRole('checkbox')).toBeChecked()
   await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
   await expect(page.locator('.smm-node')).toHaveCount(2)
+})
+
+test('pasted Markdown invalidates stale previews, protects the draft and restores the full outline', async ({ page }) => {
+  await ready(page)
+  await editRoot(page, 'Keep my draft')
+  await expect.poll(() => savedRoot(page)).toContain('Keep my draft')
+  const dialog = page.locator('.nodeImportDialog')
+  const input = dialog.getByRole('textbox', { name: 'Paste Markdown' })
+  const confirm = dialog.getByRole('button', { name: 'Confirm', exact: true })
+  const paste = async () => {
+    await toolbar(page, 'Import').click()
+    await dialog.getByRole('button', { name: 'Paste Markdown' }).click()
+    await expect(input).toBeFocused()
+  }
+  await paste()
+  await input.fill('Just a paragraph')
+  await expect(dialog.locator('.importError')).toContainText('# Topic')
+  await expect(confirm).toBeDisabled()
+  await input.fill('# Draft\nSkip this\n\n## A')
+  await dialog.getByText('I understand that the listed content will not be imported.', { exact: true }).click()
+  await expect(dialog.getByRole('checkbox')).toBeChecked()
+  await expect(confirm).toBeEnabled()
+  await input.fill('# Revised\nAnother paragraph\n\n## B')
+  await expect(confirm).toBeDisabled()
+  await expect(dialog.locator('.importPreview')).toContainText('Revised')
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(dialog.locator('.el-dialog')).not.toBeVisible()
+  expect(await savedRoot(page)).toContain('Keep my draft')
+  expect(await page.evaluate(() => localStorage.getItem('MAPPOP_PRE_IMPORT_BACKUP'))).toBeNull()
+
+  await page.setViewportSize({ width: 390, height: 641 })
+  await paste()
+  await expect(input).toHaveValue('')
+  await input.fill('```markdown\n# Research\n## Sources\n- Notes\n  - Follow-up\n# 行动\n```')
+  await expect(dialog.locator('.importPreview')).toContainText('Imported map · 6 nodes')
+  await expect(confirm).toBeInViewport()
+  await confirm.click()
+  await expect(dialog.locator('.el-dialog')).not.toBeVisible()
+  await page.reload()
+  await expect(page.locator('.smm-node')).toHaveCount(6)
+  const root = await page.evaluate(() => document.querySelector('.editContainer').__vue__.mindMap.getData())
+  expect(root.children[0].children[0].children[0].children[0].data.text).toContain('Follow-up')
+  expect(root.children[1].data.text).toContain('行动')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('MAPPOP_PRE_IMPORT_BACKUP')).root.data.text)).toContain('Keep my draft')
+})
+
+test('a late Markdown parser cannot replace a newer file preview', async ({ page }) => {
+  await ready(page)
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route('**/import-markdown.*.js*', async route => { await gate; await route.continue() })
+  const loading = page.waitForRequest('**/import-markdown.*.js*')
+  await toolbar(page, 'Import').click()
+  const dialog = page.locator('.nodeImportDialog')
+  await dialog.getByRole('button', { name: 'Paste Markdown' }).click()
+  await dialog.getByRole('textbox', { name: 'Paste Markdown' }).fill('# Stale\n## Not now')
+  await loading
+  const smm = JSON.stringify({ data: { text: 'Selected file' }, children: [] })
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'new.smm', mimeType: 'application/json', buffer: Buffer.from(smm) })
+  await expect(dialog.locator('.importPreview')).toContainText('Selected file')
+  const loaded = page.waitForResponse('**/import-markdown.*.js*')
+  release()
+  await (await loaded).finished()
+  await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect.poll(() => liveRoot(page)).toContain('Selected file')
 })
 
 test('two tabs keep independent edits and never silently overwrite the shared browser draft', async ({ page: a, context }) => {

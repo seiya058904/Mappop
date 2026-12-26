@@ -50,7 +50,19 @@ for (const [locale, width, dark] of [['zh', 1440, false], ['en', 390, true], ['z
     const sample = prompt.match(/^# [^\n]+\n##[\s\S]*?(?=\n\n)/m)[0]
     const { validateMarkdown } = await import('../../worker/markdown.mjs')
     expect(validateMarkdown(sample).nodeCount).toBe(6)
+    const paste = { zh: '粘贴 Markdown', en: 'Paste Markdown', zhtw: '貼上 Markdown', vi: 'Dán Markdown' }[locale]
+    expect(prompt).toContain(paste)
+    await dialog.getByRole('button', { name: paste }).click()
+    const input = dialog.getByRole('textbox', { name: paste })
+    await expect(input).toBeFocused()
+    await input.fill(sample)
+    await expect(dialog.locator('.importPreview')).toContainText('6')
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    // Selecting a file must supersede any pasted outline.
+    await input.fill('# Stale paste\n## Old branch')
     await dialog.locator('input[type=file]').setInputFiles({ name: 'mindmap.md', mimeType: 'text/markdown', buffer: Buffer.from(sample) })
+    await expect(input).not.toBeVisible()
+    await expect(dialog.locator('.importPreview')).toContainText('6')
     await dialog.locator('.dialog-footer .el-button--primary').click()
     await expect(dialog).not.toBeVisible()
     await expect(page.locator('.smm-node')).toHaveCount(6)

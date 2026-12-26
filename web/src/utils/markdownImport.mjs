@@ -2,13 +2,31 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 
 // Keep supported headings/lists compatible with the native importer, but never
 // silently discard additional roots or unsupported blocks from a user's file.
-export function parseMarkdownImport(text, title = 'Imported map') {
-  const tree = fromMarkdown(text)
+export function parseMarkdownImport(
+  text,
+  title = 'Imported map',
+  { pasted = false } = {}
+) {
+  let tree = fromMarkdown(text)
+  let lineOffset = 0
+  // A copied chat response may wrap the entire outline in a Markdown fence.
+  // Never reinterpret code embedded in a document or a file.
+  const first = tree.children[0]
+  if (
+    pasted &&
+    tree.children.length === 1 &&
+    first.type === 'code' &&
+    /^(md|markdown)$/i.test(first.lang) &&
+    !first.meta
+  ) {
+    lineOffset = first.position.start.line
+    tree = fromMarkdown(first.value)
+  }
   const warnings = []
   const warn = node =>
     warnings.push({
       type: node.type,
-      line: node.position ? node.position.start.line : 1
+      line: lineOffset + (node.position ? node.position.start.line : 1)
     })
   const label = node => {
     if (node.type === 'text' || node.type === 'inlineCode') return node.value

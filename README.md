@@ -163,14 +163,14 @@ You do not need to write a prompt or understand Markdown. The **Import** dialog 
 
 1. **Copy the prompt.** Open **Import → Copy AI prompt**, then paste it unchanged into your preferred external AI chat.
 2. **Talk about your map.** If you have not supplied a topic, the prompt instructs the AI to ask what you want to map and why. Answer in your own words or share source material. The instructions ask it to clarify only missing details, then generate the outline when it has enough information.
-3. **Save the result.** Download `mindmap.md` if the AI can provide files. Otherwise, save the generated Markdown as a plain-text UTF-8 `.md` file, not a `.txt` or Word document.
-4. **Bring it into Mappop.** Return to **Import**, select the `.md` file and review the title, node count and any unsupported-content warnings before confirming. Multiple top-level items are kept under a shared root. Then edit the nodes, choose a theme and export your map.
+3. **Bring the outline into Mappop.** Copy the Markdown and choose **Import → Paste Markdown**. You can edit it right in the dialog. If you downloaded `mindmap.md`, use **Select file** instead.
+4. **Check the preview.** Review the title, node count and any warnings before confirming. Multiple top-level items stay together under a shared root. If a line would be skipped, you can fix it in the text box and check the updated preview.
 
-Before an import replaces the canvas, Mappop saves one recovery point on this device. **Import → Restore pre-import backup** swaps the current and previous maps, so either can be recovered. If that backup cannot be written, the import stops and the current map stays open. Recovery points use browser storage; download important maps for longer-term backup. A damaged saved draft is retained as **Download original data** rather than silently overwritten.
+Mappop keeps one recovery point on this device. **Import → Restore pre-import backup** swaps the browser draft and its backup. If you are editing a local file, Mappop saves it to disk first and backs up the browser draft that the import or restore will replace. If saving the file or backup fails, the current map stays open. Download important maps for longer-term backup. A damaged saved draft is retained as **Download original data**.
 
 **View prompt** lets you read or manually copy the instructions if clipboard access is unavailable. The guidance is available in English, Simplified Chinese, Traditional Chinese and Vietnamese. It covers a single root heading, nested headings and lists, and a format example; review the AI's result before importing.
 
-This file-based workflow needs **no Mappop API token or model configuration**. You use your own external AI service under its terms; Mappop supplies the prompt and imports the file, without calling a model or sending your map to that service. For automated link creation instead, see the [Markdown API](#api).
+This workflow needs **no Mappop API token or model configuration**. You use your own external AI service under its terms. Mappop processes pasted outlines and selected files in your browser without sending your map to that service. For automated link creation, see the [Markdown API](#api).
 
 <a id="export"></a>
 
@@ -205,7 +205,7 @@ Your structured Markdown → authenticated POST /api/maps
                         → editor URL + public Markdown URL
 ```
 
-Import a Markdown file through the editor for a local workflow, or expand the API example for automation.
+Paste Markdown or select a file in **Import** for a local workflow, or expand the API example for automation.
 
 <details>
 <summary><strong>API quick example</strong></summary>

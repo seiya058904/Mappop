@@ -258,15 +258,24 @@ export function createDocumentSession({
       changing = true
       const previous = cloneDocument(live()),
         previousBinding = binding
-      const previousState = { ...state }
+      let previousState = { ...state }
       const previousRaw = expectedRaw,
         previousDamaged = damagedDraft
       let previousBackup,
-        backupWritten = false,
+        backupRaw,
         wroteDraft = false,
         applied = false
+      const saveRecoveryPoint = raw => {
+        previousBackup = read(BACKUP_KEY)
+        write(BACKUP_KEY, raw)
+        backupRaw = raw
+        publish({ hasBackup: true })
+      }
       try {
-        if (binding) await flushFile()
+        if (binding) {
+          await flushFile()
+          previousState = { ...state }
+        }
         if (!isCurrent()) throw new Error('cancel')
         if (!file) {
           if (!(await acquire())) throw new Error(state.issue)
@@ -274,11 +283,13 @@ export function createDocumentSession({
           // Explicit recovery may replace a damaged draft only after its exact
           // original bytes have been retained separately. Autosave cannot do it.
           if (damagedDraft) write(RECOVERY_KEY, recoveryRaw)
-          // Never consume the previous recovery point merely by opening a file.
-          previousBackup = read(BACKUP_KEY)
-          write(BACKUP_KEY, JSON.stringify(previous))
-          backupWritten = true
-          publish({ hasBackup: true })
+          // The open file is now safe on disk. Back up the browser draft that
+          // will actually be overwritten, even when it isn't on the canvas.
+          saveRecoveryPoint(
+            binding && previousRaw !== null && !damagedDraft
+              ? previousRaw
+              : JSON.stringify(previous)
+          )
           if (!isCurrent()) throw new Error('cancel')
           const raw = JSON.stringify(next)
           write(DRAFT_KEY, raw)
@@ -288,10 +299,7 @@ export function createDocumentSession({
         } else if (create || (!binding && state.dirty)) {
           // A file open must not discard unsaved browser work.
           assertWriter()
-          previousBackup = read(BACKUP_KEY)
-          write(BACKUP_KEY, JSON.stringify(previous))
-          backupWritten = true
-          publish({ hasBackup: true })
+          saveRecoveryPoint(JSON.stringify(previous))
         }
         if (create) await writeFile({ binding: file, data: next })
         binding = file
@@ -335,9 +343,9 @@ export function createDocumentSession({
           }
         }
         damagedDraft = previousDamaged
-        if (backupWritten) {
+        if (backupRaw !== undefined) {
           try {
-            if (read(BACKUP_KEY) === JSON.stringify(previous)) {
+            if (read(BACKUP_KEY) === backupRaw) {
               if (previousBackup === null) storage().removeItem(BACKUP_KEY)
               else write(BACKUP_KEY, previousBackup)
               publish({ hasBackup: previousBackup !== null })

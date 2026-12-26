@@ -2,9 +2,11 @@
   <div>
     <el-dialog
       class="nodeImportDialog"
+      :class="{ isDark: $store.state.localConfig.isDark }"
       :title="$t('import.title')"
       :visible.sync="dialogVisible"
       width="480px"
+      top="var(--import-top)"
       :close-on-click-modal="!committing"
       :close-on-press-escape="!committing"
       :show-close="!committing"
@@ -25,14 +27,35 @@
         <el-button
           slot="trigger"
           size="small"
-          type="primary"
+          :type="pasting ? 'default' : 'primary'"
           :disabled="committing"
           >{{ $t('import.selectFile') }}</el-button
         >
-        <div slot="tip" class="el-upload__tip">
-          {{ $t('import.support') }}{{ supportFileStr }}{{ $t('import.file') }}
+        <el-button
+          class="pasteToggle"
+          size="small"
+          :type="pasting ? 'primary' : 'default'"
+          :aria-expanded="String(pasting)"
+          :disabled="committing"
+          @click="togglePaste"
+          >{{ $t('import.mdImportDialogTitle') }}</el-button
+        >
+        <div v-if="!pasting" slot="tip" class="el-upload__tip">
+          {{ supportFileStr.split(',').join(' · ') }}
         </div>
       </el-upload>
+      <textarea
+        v-if="pasting"
+        ref="markdown"
+        class="markdownInput"
+        rows="5"
+        spellcheck="false"
+        :aria-label="$t('import.mdImportDialogTitle')"
+        :placeholder="$t('import.mdPlaceholder')"
+        :disabled="committing"
+        :value="markdown"
+        @input="previewMarkdown($event.target.value)"
+      ></textarea>
       <p v-if="preparing" role="status">{{ $t('document.preparing') }}</p>
       <p v-if="preparationError" class="importError" role="alert">
         {{ preparationError }}
@@ -40,6 +63,7 @@
       <section
         v-if="prepared"
         class="importPreview"
+        aria-live="polite"
         :aria-label="$t('document.preview')"
       >
         <h3>{{ $t('document.preview') }}</h3>
@@ -51,7 +75,7 @@
             })
           }}
         </p>
-        <p>{{ $t('document.protecting') }}</p>
+        <p>{{ protectionMessage }}</p>
         <p v-if="prepared.multipleRoots">{{ $t('document.multipleRoots') }}</p>
         <ul v-if="prepared.warnings.length" class="importWarnings">
           <li v-for="(warning, index) in prepared.warnings" :key="index">
@@ -77,7 +101,7 @@
         >{{ $t('document.downloadRaw') }}</el-button
       >
       <section
-        v-show="!prepared"
+        v-show="!pasting && !prepared"
         class="aiImportHelp"
         :class="{ isDark: $store.state.localConfig.isDark }"
         aria-labelledby="aiImportTitle"
@@ -171,6 +195,8 @@ export default {
       dialogVisible: false,
       copyStatus: '',
       fileList: [],
+      pasting: false,
+      markdown: '',
       prepared: null,
       preparing: false,
       committing: false,
@@ -190,6 +216,13 @@ export default {
     }
   },
   computed: {
+    protectionMessage() {
+      return this.$t(
+        this.saveState.mode === 'file'
+          ? 'document.protectingFile'
+          : 'document.protecting'
+      )
+    },
     supportFileStr() {
       return '.smm,.json,.xmind,.md'
     }
@@ -199,7 +232,11 @@ export default {
       if (value) this.handleFileURL()
     },
     dialogVisible(value) {
-      if (!value) this.discardPreparation()
+      if (!value) {
+        this.discardPreparation()
+        this.pasting = false
+        this.markdown = ''
+      }
     }
   },
   created() {
@@ -274,16 +311,21 @@ export default {
     },
     async prepareFile(file, name, isCurrent = () => !this.isDisposed) {
       if (file.size > IMPORT_BYTES) throw new Error('fileTooLarge')
-      const type = this.getRegexp().exec(name)
+      const pasted = name === undefined
+      const type = pasted ? 'md' : this.getRegexp().exec(name)?.[1].toLowerCase()
       if (!type) throw new Error('invalidDocument')
       let result = { warnings: [], multipleRoots: false }
-      if (type[1].toLowerCase() === 'md') {
+      if (type === 'md') {
         const [{ parseMarkdownImport }, text] = await Promise.all([
           import(/* webpackChunkName: "import-markdown" */ '@/utils/markdownImport.mjs'),
           file.text()
         ])
-        result = parseMarkdownImport(text, name.replace(/\.[^.]+$/, ''))
-      } else if (type[1].toLowerCase() === 'xmind') {
+        if (!isCurrent()) throw new Error('cancel')
+        const title = pasted
+          ? this.$t('import.mdRoot')
+          : name.replace(/\.[^.]+$/, '')
+        result = parseMarkdownImport(text, title, { pasted })
+      } else if (type === 'xmind') {
         result.data = await xmind.parseXmindFile(file, content => {
           if (!isCurrent()) throw new Error('cancel')
           this.canvasList = content
@@ -296,7 +338,9 @@ export default {
         })
       } else
         result.data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''))
-      result.data = normalizeDocument(result.data, currentDocument())
+      // The live layout and theme are merged at confirmation. A preview
+      // shouldn't clone the whole open map on each edit to the outline.
+      result.data = normalizeDocument(result.data)
       const summary = documentSummary(result.data)
       const title = document.createElement('template')
       title.innerHTML = summary.title
@@ -378,11 +422,15 @@ export default {
             .filter(Boolean)
             .join('\n')
           await this.$confirm(
-            `Open this shared draft? Your current map will be backed up on this device. You can restore it from Import. Edits to the draft are saved locally; they do not change the shared link.\n${details}`,
-            'Protect your current map',
+            [
+              this.$t('document.sharedQuestion'),
+              this.protectionMessage,
+              details
+            ].join('\n'),
+            this.$t('document.sharedTitle'),
             {
-              confirmButtonText: 'Back up & open',
-              cancelButtonText: 'Keep my map',
+              confirmButtonText: this.$t('document.openShared'),
+              cancelButtonText: this.$t('document.keepMap'),
               closeOnClickModal: false,
               type: 'warning'
             }
@@ -437,7 +485,9 @@ export default {
       try {
         const backup = documentSession.readBackup(currentDocument())
         await this.$confirm(
-          this.$t('document.restoreQuestion'),
+          this.saveState.mode === 'file'
+            ? this.protectionMessage
+            : this.$t('document.restoreQuestion'),
           this.$t('document.restoreTitle'),
           {
             type: 'warning',
@@ -456,15 +506,35 @@ export default {
           this.$message.error(this.errorText(error))
       }
     },
-    async onChange(file) {
+    togglePaste() {
+      this.pasting = !this.pasting
+      if (!this.pasting) return this.discardPreparation()
+      this.previewMarkdown(this.markdown)
+      this.$nextTick(() => this.$refs.markdown?.focus())
+    },
+    previewMarkdown(text) {
+      // Invalidate the old preview and its acknowledgement immediately,
+      // including while the lazy parser is still loading.
       this.discardPreparation()
-      const seq = this.preparationSeq
+      this.markdown = text
+      if (!text.trim()) return
+      this.previewTimer = setTimeout(() => {
+        this.prepare(new Blob([text]))
+      }, 200)
+    },
+    onChange(file) {
+      this.pasting = false
+      this.discardPreparation()
       this.fileList = [file]
+      return this.prepare(file.raw, file.name)
+    },
+    async prepare(file, name) {
+      const seq = this.preparationSeq
       this.preparing = true
       try {
         const prepared = await this.prepareFile(
-          file.raw,
-          file.name,
+          file,
+          name,
           () => seq === this.preparationSeq && !this.isDisposed
         )
         if (seq === this.preparationSeq && !this.isDisposed)
@@ -475,7 +545,10 @@ export default {
           !this.isDisposed &&
           error.message !== 'cancel'
         )
-          this.preparationError = this.errorText(error)
+          this.preparationError =
+            this.pasting && error.message === 'invalidDocument'
+              ? this.$t('import.mdInvalid')
+              : this.errorText(error)
       } finally {
         if (seq === this.preparationSeq) this.preparing = false
       }
@@ -487,6 +560,7 @@ export default {
       this.$message.error(this.$t('import.maxFileNum'))
     },
     discardPreparation() {
+      clearTimeout(this.previewTimer)
       this.preparationSeq++
       this.fileList = []
       this.prepared = null
@@ -552,9 +626,12 @@ export default {
 
 <style lang="less" scoped>
 .nodeImportDialog {
+  --import-top: 15vh;
   /deep/ .el-dialog {
     max-width: calc(100vw - 32px);
-    max-height: calc(85vh - 16px);
+    max-height: calc(100vh - var(--import-top) - 12px);
+    max-height: calc(100dvh - var(--import-top) - 12px);
+    margin-bottom: 12px;
     display: flex;
     flex-direction: column;
   }
@@ -565,6 +642,59 @@ export default {
   /deep/ .el-dialog__body {
     overflow-y: auto;
     word-break: normal;
+    padding-top: 20px;
+    padding-bottom: 20px;
+  }
+  @media (max-height: 760px) {
+    --import-top: 12px;
+    /deep/ .el-dialog__body {
+      padding-top: 12px;
+      padding-bottom: 12px;
+    }
+    .markdownInput {
+      height: 112px;
+    }
+  }
+  .pasteToggle {
+    margin-left: 10px;
+  }
+  .markdownInput {
+    display: block;
+    box-sizing: border-box;
+    margin-top: 14px;
+    width: 100%;
+    padding: 10px 12px;
+    background: transparent;
+    color: inherit;
+    border: 1px solid #a8abb2;
+    border-radius: 4px;
+    font: 14px/1.6 Consolas, monospace;
+    resize: vertical;
+    &:focus {
+      outline: 2px solid #409eff;
+      outline-offset: 1px;
+    }
+  }
+  &.isDark {
+    /deep/ .el-dialog__body,
+    /deep/ .el-checkbox,
+    /deep/ .el-checkbox.is-checked .el-checkbox__label,
+    /deep/ .el-upload-list__item-name {
+      color: #dbe2e9;
+    }
+    .markdownInput::placeholder {
+      color: #a8b6c1;
+    }
+    /deep/ .el-button--primary:not(.is-disabled) {
+      background-color: #176eb9;
+      color: #fff;
+    }
+    /deep/ .el-button.is-disabled {
+      opacity: 0.5;
+    }
+    .importError {
+      color: #ffa99f;
+    }
   }
   .importPreview {
     margin-top: 20px;
@@ -595,10 +725,6 @@ export default {
   .importError {
     color: #ad362a;
     line-height: 1.6;
-  }
-  /deep/ .el-dialog__body {
-    padding-top: 20px;
-    padding-bottom: 20px;
   }
   .restoreBackup {
     margin-top: 20px;

@@ -101,44 +101,46 @@ async function withPausedEditor(action) {
 
 export function replaceDocument(data, options = {}) {
   documentRequest++
-  return performReplace(data, options)
+  return withPausedEditor(() => performReplace(data, options))
 }
 
-function performReplace(data, options) {
+async function performReplace(data, options) {
   const next = sanitizeMapData(normalizeDocument(data, currentDocument()))
   if (window.takeOverApp) {
-    return withPausedEditor(async () => {
-      const previous = currentDocument()
-      window.localStorage.setItem(BACKUP_KEY, JSON.stringify(previous))
-      saveState.hasBackup = true
-      try {
-        await Vue.prototype.replaceCurrentData(next)
-      } catch (error) {
-        await Vue.prototype.replaceCurrentData(previous)
-        throw error
-      }
-    })
+    const previous = currentDocument()
+    window.localStorage.setItem(BACKUP_KEY, JSON.stringify(previous))
+    saveState.hasBackup = true
+    try {
+      await Vue.prototype.replaceCurrentData(next)
+    } catch (error) {
+      await Vue.prototype.replaceCurrentData(previous)
+      throw error
+    }
+    return
   }
-  return withPausedEditor(() =>
-    documentSession.replace(next, {
-      ...options,
-      live: currentDocument,
-      apply: value => Vue.prototype.replaceCurrentData(value)
-    })
-  )
+  return documentSession.replace(next, {
+    ...options,
+    live: currentDocument,
+    apply: value => Vue.prototype.replaceCurrentData(value)
+  })
 }
 
-export async function openDocumentFile(handle) {
+export function openDocumentFile(handle) {
   const request = ++documentRequest
-  const file = await handle.getFile()
-  if (file.size > IMPORT_BYTES) throw new Error('fileTooLarge')
-  const data = JSON.parse(await file.text())
-  // Parsing and validation must finish before acquiring the new file binding.
-  const next = normalizeDocument(data, currentDocument())
-  if (request !== documentRequest) return
-  await performReplace(next, {
-    file: { handle, full: !!data.root },
-    isCurrent: () => request === documentRequest
+  const isCurrent = () => request === documentRequest
+  return withPausedEditor(async () => {
+    // A fresh picker or directory handle can point to the file being edited.
+    // Finish the live revision before getFile() snapshots its contents.
+    if (documentSession.state.mode === 'file') await documentSession.flush()
+    if (!isCurrent()) return
+    const file = await handle.getFile()
+    if (file.size > IMPORT_BYTES) throw new Error('fileTooLarge')
+    const data = JSON.parse(await file.text())
+    if (!isCurrent()) return
+    return performReplace(data, {
+      file: { handle, full: !!data.root },
+      isCurrent
+    })
   })
 }
 

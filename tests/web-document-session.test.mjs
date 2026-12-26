@@ -162,6 +162,32 @@ test('import and restore keep both documents, and renderer failure restores the 
   h.session.release()
 })
 
+test('an import that fails after flushing a file restores its binding, browser draft and previous backup', async () => {
+  const h = await setup(), a = file('A')
+  const draft = h.disk.getItem(DRAFT_KEY), backup = JSON.stringify(doc('earlier backup'))
+  h.disk.setItem(BACKUP_KEY, backup)
+  await open(h, a)
+  h.edit('latest A')
+  await assert.rejects(h.session.replace(doc('broken'), {
+    live: h.live,
+    apply: async value => {
+      if (value.root.data.text === 'broken') throw new Error('render')
+      await h.apply(value)
+    }
+  }), /render/)
+  assert.equal(h.disk.getItem(DRAFT_KEY), draft)
+  assert.equal(h.disk.getItem(BACKUP_KEY), backup)
+  assert.equal(h.session.state.fileName, 'A')
+  assert.equal(h.session.state.status, 'saved')
+  assert.equal(h.session.hasUnsaved(), false)
+  assert.equal(h.live().root.data.text, 'latest A')
+  assert.equal(JSON.parse(a.handle.contents).root.data.text, 'latest A')
+  h.edit('still editing A')
+  await h.session.flush()
+  assert.equal(JSON.parse(a.handle.contents).root.data.text, 'still editing A')
+  h.session.release()
+})
+
 test('explicit restoration archives a damaged draft before replacing it', async () => {
   const disk = storage(), raw = '{damaged original'
   disk.map.set(DRAFT_KEY, raw)
@@ -254,4 +280,15 @@ test('Markdown keeps all top-level items and reports content the native format c
   assert.deepEqual(warnings.warnings.map(w => w.type), ['paragraph', 'blockquote', 'code'])
   assert.equal(warnings.warnings[0].line, 2)
   assert.equal(warnings.data.children[0].data.text, 'Kept code')
+})
+
+test('only a pasted standalone Markdown fence is unwrapped, preserving visible warning lines', () => {
+  const paste = text => parseMarkdownImport(text, 'Outline', { pasted: true })
+  const fenced = '\n```markdown\n# Plan\nIntro\n\n## Details\n- Point\n```'
+  const outline = paste(fenced)
+  assert.equal(outline.data.children[0].children[0].data.text, 'Point')
+  assert.deepEqual(outline.warnings, [{ type: 'paragraph', line: 4 }])
+  assert.throws(() => parseMarkdownImport(fenced), /invalidDocument/)
+  assert.throws(() => paste(fenced.replace('markdown', 'js')), /invalidDocument/)
+  assert.deepEqual(paste('# Original\n' + fenced).warnings, [{ type: 'code', line: 3 }])
 })
