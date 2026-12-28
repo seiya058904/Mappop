@@ -78,6 +78,7 @@ export default {
   },
   created() {
     window.addEventListener('keydown', this.onKeyDown)
+    this.$bus.$on('before_set_data', this.resetSelection)
     this.$bus.$on('data_change', this.handleDataChange)
     this.$bus.$on('node_tree_render_end', this.handleNodeTreeRenderEnd)
     this.$bus.$on('hide_text_edit', this.handleHideTextEdit)
@@ -87,12 +88,22 @@ export default {
   },
   beforeDestroy() {
     window.removeEventListener('keydown', this.onKeyDown)
+    this.$bus.$off('before_set_data', this.resetSelection)
     this.$bus.$off('data_change', this.handleDataChange)
     this.$bus.$off('node_tree_render_end', this.handleNodeTreeRenderEnd)
     this.$bus.$off('hide_text_edit', this.handleHideTextEdit)
   },
   methods: {
     ...mapMutations(['setIsDragOutlineTreeNode']),
+
+    resetSelection() {
+      this.currentData = null
+      this.notHandleDataChange = false
+      this.isHandleNodeTreeRenderEnd = false
+      this.isAfterCreateNewNode = false
+      this.beInsertNodeUid = ''
+      this.insertType = ''
+    },
 
     handleHideTextEdit() {
       if (this.notHandleDataChange) {

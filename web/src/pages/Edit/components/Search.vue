@@ -61,9 +61,12 @@
         v-for="(item, index) in searchResultList"
         :key="item.id"
         :title="item.name"
-        v-html="item.text"
         @click.stop="onSearchResultItemClick(index)"
-      ></div>
+      >
+        <template v-for="(part, i) in item.parts">
+          <span v-if="i" :key="i" class="match">{{ item.query }}</span>{{ part }}
+        </template>
+      </div>
       <div class="empty" v-if="searchResultList.length <= 0">
         <span class="iconfont iconwushuju"></span>
         <span class="text">{{ $t('search.noResult') }}</span>
@@ -124,7 +127,7 @@ export default {
     )
     this.mindMap.keyCommand.addShortcut('Control+f', this.showSearch)
     window.addEventListener('resize', this.setSearchResultListHeight)
-    this.$bus.$on('setData', this.close)
+    this.$bus.$on('before_set_data', this.close)
   },
   mounted() {
     this.setSearchResultListHeight()
@@ -141,7 +144,7 @@ export default {
     )
     this.mindMap.keyCommand.removeShortcut('Control+f', this.showSearch)
     window.removeEventListener('resize', this.setSearchResultListHeight)
-    this.$bus.$off('setData', this.close)
+    this.$bus.$off('before_set_data', this.close)
   },
   methods: {
     isUndef,
@@ -201,6 +204,8 @@ export default {
     },
 
     close() {
+      this.blur()
+      this.searchResultList = []
       this.show = false
       this.showSearchResultList = false
       this.showSearchInfo = false
@@ -219,14 +224,12 @@ export default {
         if (data.richText) {
           name = getTextFromHtml(name)
         }
-        const reg = new RegExp(`${this.searchText.trim()}`, 'g')
-        const text = name.replace(reg, a => {
-          return `<span class="match">${a}</span>`
-        })
+        const query = this.mindMap.search.searchText
         return {
           data: item,
           id,
-          text,
+          parts: name.split(query),
+          query,
           name
         }
       })

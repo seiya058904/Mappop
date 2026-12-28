@@ -49,7 +49,8 @@
             <span
               class="nodeEdit"
               :contenteditable="!isReadonly"
-              :key="getKey()"
+              :key="data.uid"
+              @input="onInput($event, node)"
               @blur="onBlur($event, node)"
               @keydown.stop="onNodeInputKeydown($event, node)"
               @keyup.stop
@@ -110,9 +111,12 @@ export default {
     }
   },
   created() {
+    this.$bus.$on('before_set_data', this.reset)
     window.addEventListener('keydown', this.onKeyDown)
   },
   beforeDestroy() {
+    clearTimeout(this.saveTimer)
+    this.$bus.$off('before_set_data', this.reset)
     window.removeEventListener('keydown', this.onKeyDown)
   },
   methods: {
@@ -156,21 +160,40 @@ export default {
       this.currentData = data
     },
 
-    // 失去焦点更新节点文本
+    // Keep the caret in the live element. Only rebuild the canvas after a
+    // typing pause, or synchronously when a document snapshot is requested.
+    onInput(e, node) {
+      if (!this.isOutlineEdit || this.isReadonly) return
+      const el = e.target
+      if (node.data.textCache === el.innerHTML) return
+      node.data.data.text = node.data.data.richText
+        ? textToNodeRichTextWithWrap(el.innerHTML)
+        : el.innerText
+      node.data.textCache = el.innerHTML
+      clearTimeout(this.saveTimer)
+      this.saveTimer = setTimeout(this.flush, 250)
+    },
+
     onBlur(e, node) {
-      // 节点数据没有修改
-      if (node.data.textCache === e.target.innerHTML) {
-        return
+      this.onInput(e, node)
+      if (this.isOutlineEdit && !this.isReadonly) {
+        node.data.label = htmlEscape(e.target.innerText).replace(/\n/g, '<br>')
       }
-      const richText = node.data.data.richText
-      const text = richText ? e.target.innerHTML : e.target.innerText
-      node.data.data.text = richText ? textToNodeRichTextWithWrap(text) : text
-      node.data.textCache = e.target.innerHTML
-      this.save()
+      this.flush()
+    },
+
+    flush() {
+      if (this.saveTimer) this.save()
     },
 
     // 节点输入区域按键事件
     onNodeInputKeydown(e, node) {
+      if (this.isReadonly || e.isComposing) return
+      if (e.key !== 'Tab' && (e.key !== 'Enter' || e.shiftKey)) return
+      if (e.key === 'Tab' && e.shiftKey && node.level <= 2) {
+        e.preventDefault()
+        return
+      }
       const richText = !!node.data.data.richText
       const uid = createUid()
       const text = this.$t('outline.nodeDefaultText')
@@ -222,7 +245,8 @@ export default {
 
     // 删除节点
     onKeyDown(e) {
-      if (!this.isOutlineEdit) return
+      if (!this.isOutlineEdit || this.isReadonly) return
+      if (this.currentData && this.currentData.root) return
       if ([46, 8].includes(e.keyCode) && this.currentData) {
         e.stopPropagation()
         this.$refs.tree.remove(this.currentData)
@@ -236,11 +260,6 @@ export default {
       handleInputPasteText(e)
     },
 
-    // 生成唯一的key
-    getKey() {
-      return Math.random()
-    },
-
     // 打印
     onPrint() {
       printOutline(this.$refs.outlineEditBox)
@@ -248,8 +267,16 @@ export default {
 
     // 关闭
     onClose() {
+      this.flush()
+      this.reset()
+    },
+
+    reset() {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+      this.currentData = null
+      this.data = []
       this.setIsOutlineEdit(false)
-      this.$bus.$emit('setData', this.getData())
     },
 
     // 滚动
@@ -282,9 +309,13 @@ export default {
 
     // 保存
     save() {
-      storeData({
-        root: this.getData()
-      })
+      if (!this.isOutlineEdit || this.isReadonly) return
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+      const root = this.getData()
+      this.mindMap.updateData(root)
+      // Canvas history notifications are throttled, file switches are not.
+      storeData({ root })
     }
   }
 }

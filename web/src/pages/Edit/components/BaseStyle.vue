@@ -958,10 +958,10 @@ export default {
     }
   },
   created() {
-    this.$bus.$on('setData', this.onSetData)
+    this.$bus.$on('before_set_data', this.onSetData)
   },
   beforeDestroy() {
-    this.$bus.$off('setData', this.onSetData)
+    this.$bus.$off('before_set_data', this.onSetData)
   },
   methods: {
     onSetData() {

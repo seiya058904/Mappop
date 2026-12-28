@@ -33,4 +33,6 @@ test('getLang falls back to en when storage is blocked or full', () => {
   assert.equal(full.getLang(), 'en')
   const saved = loadApi(() => ({ getItem: () => 'zh', setItem() {} }))
   assert.equal(saved.getLang(), 'zh')
+  const invalid = loadApi(() => ({ getItem: () => '__proto__', setItem() {} }))
+  assert.equal(invalid.getLang(), 'en')
 })

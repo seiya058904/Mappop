@@ -101,6 +101,7 @@ class Search {
     this.updateMatchNodeList([])
     this.currentIndex = -1
     this.notResetSearchText = false
+    this.isJumpNext = false
     this.isSearching = false
     this.emitEvent()
   }
@@ -187,7 +188,9 @@ class Search {
       return
     }
     const targetNode = this.mindMap.renderer.findNodeByUid(uid)
+    const matches = this.matchNodeList
     this.mindMap.execCommand('GO_TARGET_NODE', uid, node => {
+      if (matches !== this.matchNodeList || matches[this.currentIndex] !== currentNode) return
       if (!this.isNodeInstance(currentNode)) {
         this.matchNodeList[this.currentIndex] = node
         this.updateMatchNodeList(this.matchNodeList)
@@ -227,6 +230,7 @@ class Search {
       replaceText === null ||
       replaceText === undefined ||
       !this.isSearching ||
+      !this.searchText ||
       this.matchNodeList.length <= 0
     )
       return
@@ -262,6 +266,7 @@ class Search {
       replaceText === null ||
       replaceText === undefined ||
       !this.isSearching ||
+      !this.searchText ||
       this.matchNodeList.length <= 0
     )
       return
@@ -297,7 +302,7 @@ class Search {
     if (richText) {
       return replaceHtmlText(text, searchText, replaceText)
     } else {
-      return text.replace(new RegExp(searchText, 'g'), replaceText)
+      return text.split(searchText).join(replaceText)
     }
   }
 

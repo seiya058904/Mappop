@@ -1,2 +1,9 @@
 import '@toast-ui/editor/dist/toastui-editor.css'
-export { default } from '@toast-ui/editor'
+import customHTMLSanitizer from './sanitizeNote'
+import Editor from '@toast-ui/editor'
+
+export default class extends Editor {
+  constructor(options) {
+    super({ ...options, customHTMLSanitizer })
+  }
+}

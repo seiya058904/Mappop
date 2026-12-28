@@ -42,14 +42,21 @@ export function initializeDocument(fallback) {
       if (event.key === DRAFT_KEY || event.key === null)
         documentSession.checkRevision()
     })
-    window.addEventListener('beforeunload', event => {
+    const capture = () => {
       // Capture text still inside the input and any debounced viewport changes.
       // Browser drafts can finish synchronously; pending file writes must warn.
       if (Vue.prototype.getMindMapInstance && !documentSession.isChanging()) {
         Vue.prototype.getMindMapInstance().renderer.textEdit.hideEditTextBox()
         documentSession.update(currentDocument())
       }
-      if (!documentSession.hasUnsaved()) return
+    }
+    window.addEventListener('beforeunload', event => {
+      try {
+        capture()
+        if (!documentSession.hasUnsaved()) return
+      } catch (error) {
+        // A failed capture cannot establish that the current edit is safe.
+      }
       event.preventDefault()
       event.returnValue = ''
     })
@@ -67,13 +74,26 @@ export function initializeDocument(fallback) {
         event.preventDefault()
         event.stopImmediatePropagation()
         if (documentSession.isChanging()) return
-        Vue.prototype.getMindMapInstance().renderer.textEdit.hideEditTextBox()
-        documentSession.update(currentDocument())
+        capture()
         documentSession.flush().catch(() => {})
       },
       true
     )
-    window.addEventListener('pagehide', () => documentSession.release())
+    window.addEventListener('pagehide', () => {
+      // A passive tab close must not create a new draft revision from
+      // incidental canvas state and block a waiting writer.
+      try {
+        const active = document.activeElement
+        const map = Vue.prototype.getMindMapInstance && Vue.prototype.getMindMapInstance()
+        if (
+          store.state.isOutlineEdit ||
+          (active && active.matches('.outlineTree .nodeEdit')) ||
+          (map && map.renderer.textEdit.isShowTextEdit())
+        ) capture()
+      } finally {
+        documentSession.release()
+      }
+    })
     window.addEventListener('pageshow', event => {
       if (event.persisted) documentSession.flush().catch(() => {})
     })

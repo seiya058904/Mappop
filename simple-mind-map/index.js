@@ -469,8 +469,9 @@ class MindMap {
     this.opt.data = data
     this.execCommand('CLEAR_ACTIVE_NODE')
     this.command.clearHistory()
-    this.command.addHistory()
     this.renderer.setData(data)
+    // Never seed the new document's undo history with the previous tree.
+    if (data) this.command.originAddHistory()
     this.reRender()
     this.emit('set_data', data)
   }

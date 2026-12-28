@@ -39,7 +39,7 @@
     <Search v-if="mindMap" :mindMap="mindMap"></Search>
     <NodeIconSidebar v-if="mindMap" :mindMap="mindMap"></NodeIconSidebar>
     <NodeIconToolbar v-if="mindMap" :mindMap="mindMap"></NodeIconToolbar>
-    <OutlineEdit v-if="mindMap" :mindMap="mindMap"></OutlineEdit>
+    <OutlineEdit ref="outlineEditor" v-if="mindMap" :mindMap="mindMap"></OutlineEdit>
     <Scrollbar v-if="isShowScrollbar && mindMap" :mindMap="mindMap"></Scrollbar>
     <FormulaSidebar v-if="mindMap" :mindMap="mindMap"></FormulaSidebar>
     <NodeOuterFrame v-if="mindMap" :mindMap="mindMap"></NodeOuterFrame>
@@ -334,7 +334,15 @@ export default {
     },
 
     // 手动保存
+    flushOutline() {
+      const outline = this.$refs.outlineEditor
+      if (outline) outline.flush()
+      const active = document.activeElement
+      if (active && active.matches('.sidebarContainer .outlineTree .nodeEdit')) active.blur()
+    },
+
     manualSave() {
+      this.flushOutline()
       this.mindMap.renderer.textEdit.hideEditTextBox()
       storeData(this.mindMap.getData(true))
       if (!window.takeOverApp) documentSession.flush().catch(() => {})
@@ -501,6 +509,7 @@ export default {
       // api/index.js文件使用
       // 当正在编辑本地文件时通过该方法获取最新数据
       Vue.prototype.getCurrentData = () => {
+        this.flushOutline()
         const fullData = this.mindMap.getData(true)
         return { ...fullData }
       }
@@ -572,6 +581,7 @@ export default {
 
     // 导出
     async export(...args) {
+      this.flushOutline()
       try {
         showLoading()
         await this.mindMap.export(...args)

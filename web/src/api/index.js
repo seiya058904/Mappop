@@ -83,13 +83,15 @@ export const storeLang = lang => {
 
 // 获取存储的语言
 export const getLang = () => {
+  const supported = value => ['en', 'zh', 'zhtw', 'vi'].includes(value)
   if (window.takeOverApp) {
-    return window.takeOverAppMethods.getLanguage() || 'en'
+    const lang = window.takeOverAppMethods.getLanguage()
+    return supported(lang) ? lang : 'en'
   }
   // Storage may be blocked or full; a missing preference must not stop the app mounting.
   try {
     const lang = localStorage.getItem(SIMPLE_MIND_MAP_LANG)
-    if (lang) {
+    if (supported(lang)) {
       return lang
     }
     storeLang('en')

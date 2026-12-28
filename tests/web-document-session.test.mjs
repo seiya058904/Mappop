@@ -292,3 +292,15 @@ test('only a pasted standalone Markdown fence is unwrapped, preserving visible w
   assert.throws(() => paste(fenced.replace('markdown', 'js')), /invalidDocument/)
   assert.deepEqual(paste('# Original\n' + fenced).warnings, [{ type: 'code', line: 3 }])
 })
+
+test('a failed live snapshot cannot leave the session locked against later saves', async () => {
+  const h = await setup()
+  await assert.rejects(h.session.replace(doc('incoming'), {
+    live: () => { throw new Error('snapshot failed') }, apply: h.apply
+  }), /snapshot failed/)
+  assert.equal(h.session.isChanging(), false)
+  assert.equal(JSON.parse(h.disk.getItem(DRAFT_KEY)).root.data.text, 'original')
+  h.edit('after failure')
+  assert.equal(JSON.parse(h.disk.getItem(DRAFT_KEY)).root.data.text, 'after failure')
+  h.session.release()
+})

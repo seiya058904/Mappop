@@ -255,7 +255,6 @@ export function createDocumentSession({
     ) {
       if (changing) throw new Error('busy')
       next = normalizeDocument(next, current)
-      changing = true
       const previous = cloneDocument(live()),
         previousBinding = binding
       let previousState = { ...state }
@@ -271,6 +270,7 @@ export function createDocumentSession({
         backupRaw = raw
         publish({ hasBackup: true })
       }
+      changing = true
       try {
         if (binding) {
           await flushFile()
