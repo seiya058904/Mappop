@@ -59,18 +59,23 @@ import Sidebar from './Sidebar.vue'
 import { mapState } from 'vuex'
 import { nodeIconList } from 'simple-mind-map/src/svg/icons'
 import { mergerIconList } from 'simple-mind-map/src/utils/index'
-import icon from '@/config/icon'
-import image from '@/config/image'
+import { loadNodeIcons, loadNodeImages } from '@/utils/lazyAssets'
 
 export default {
   components: {
     Sidebar
   },
+  props: {
+    mindMap: {
+      type: Object
+    }
+  },
   data() {
     return {
       activeName: 'icon',
-      nodeIconList: mergerIconList([...nodeIconList, ...icon]),
-      nodeImageList: [...image],
+      nodeIconList: mergerIconList([...nodeIconList]),
+      nodeImageList: [],
+      catalogLoaded: false,
       iconList: [],
       nodeImage: '',
       activeNodes: []
@@ -83,9 +88,22 @@ export default {
     })
   },
   watch: {
-    activeSidebar(val) {
+    async activeSidebar(val) {
       if (val === 'nodeIconSidebar') {
         this.$refs.sidebar.show = true
+        if (!this.catalogLoaded) {
+          const [icons, images] = await Promise.all([
+            loadNodeIcons(),
+            loadNodeImages()
+          ])
+          if (this._isDestroyed) return
+          this.nodeIconList = mergerIconList([...nodeIconList, ...icons])
+          this.nodeImageList = [...images]
+          if (this.mindMap && (!this.mindMap.opt.iconList || this.mindMap.opt.iconList.length === 0)) {
+            this.mindMap.opt.iconList = [...icons]
+          }
+          this.catalogLoaded = true
+        }
       } else {
         this.$refs.sidebar.show = false
       }

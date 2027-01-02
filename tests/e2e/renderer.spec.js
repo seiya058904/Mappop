@@ -89,3 +89,58 @@ test('a zero manual coordinate retains the ancestor shift and stops propagation'
   expect(positions.shifted[0]).toBe(positions.initial[0])
   expect(positions.shifted[1]).toBeGreaterThan(positions.initial[1])
 })
+
+test('leaf edits avoid redundant SVG mutations and preserve manual line styling', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.smm-node')).toHaveCount(10)
+  const result = await page.evaluate(async () => {
+    const map = document.querySelector('.editContainer').__vue__.mindMap
+    const root = {
+      data: { text: 'Mutation bound root' },
+      children: Array.from({ length: 12 }, (_, i) => ({
+        data: { text: `Branch ${i}`, ...(i === 0 ? { lineColor: '#123456' } : {}) },
+        children: Array.from({ length: 8 }, (_, j) => ({ data: { text: `Leaf ${i}.${j}` } }))
+      }))
+    }
+    map.setFullData({ root, layout: 'mindMap' })
+    map.setTheme('mappop-pixel-arcade')
+    await map.waitForArtTheme()
+    const svg = document.querySelector('.mindMapContainer svg')
+    let mutations = 0
+    const observer = new MutationObserver(records => { mutations += records.length })
+    observer.observe(svg, { subtree: true, childList: true, attributes: true })
+    const leaf = map.renderer.root.children[1].children[1]
+    map.execCommand('SET_NODE_TEXT', leaf, 'Updated leaf')
+    await map.waitForArtTheme()
+    mutations += observer.takeRecords().length
+    observer.disconnect()
+    const manualStroke = map.renderer.root._lines[0].node.getAttribute('stroke')
+    return {
+      nodes: document.querySelectorAll('.smm-node').length,
+      mutations,
+      manualStroke
+    }
+  })
+  expect(result.nodes).toBe(109)
+  expect(result.mutations).toBeLessThan(40)
+  expect(result.manualStroke).toBe('#123456')
+})
+
+test('word counter preserves literal angle brackets in plain-text nodes', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.smm-node')).toHaveCount(10)
+  await page.evaluate(async () => {
+    const map = document.querySelector('.editContainer').__vue__.mindMap
+    map.removePlugin(map.richText.constructor)
+    map.setFullData({
+      root: {
+        data: { text: 'Array<string>', richText: false },
+        children: [{ data: { text: 'a < b', richText: false }, children: [] }]
+      },
+      layout: 'mindMap'
+    })
+    await map.waitForArtTheme()
+  })
+  await expect(page.locator('.countContainer .item .value').nth(0)).toHaveText('18')
+  await expect(page.locator('.countContainer .item .value').nth(1)).toHaveText('2')
+})

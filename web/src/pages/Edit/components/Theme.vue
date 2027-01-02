@@ -65,9 +65,19 @@
 import Sidebar from './Sidebar.vue'
 import { storeData } from '@/api'
 import { mapState, mapMutations } from 'vuex'
-import themeImgMap from 'simple-mind-map-plugin-themes/themeImgMap'
-import themeList from 'simple-mind-map-plugin-themes/themeList'
+import MindMap from 'simple-mind-map'
 import { artThemes, prepareArtTheme, hasArtFontFallback } from '@/mappop/themes'
+import {
+  getLoadedClassicThemes,
+  isBuiltinOrArtTheme,
+  loadClassicThemes
+} from '@/utils/lazyAssets'
+
+const defaultThemeItem = {
+  name: '默认主题',
+  value: 'default',
+  dark: false
+}
 
 // 主题
 export default {
@@ -84,16 +94,11 @@ export default {
     }
   },
   data() {
+    const loaded = getLoadedClassicThemes()
     return {
-      themeList: [
-        {
-          name: '默认主题',
-          value: 'default',
-          dark: false
-        },
-        ...themeList
-      ].reverse(),
-      themeImgMap,
+      themeList: loaded ? [defaultThemeItem, ...loaded.themeList].reverse() : [defaultThemeItem],
+      themeImgMap: loaded ? loaded.themeImgMap : {},
+      classicsLoaded: !!loaded,
       applyingTheme: '',
       theme: '',
       activeName: '',
@@ -167,6 +172,7 @@ export default {
       if (val === 'theme') {
         this.theme = this.mindMap.getTheme()
         this.$refs.sidebar.show = true
+        this.ensureClassicThemes()
       } else {
         this.$refs.sidebar.show = false
       }
@@ -175,6 +181,9 @@ export default {
   created() {
     this.initGroup()
     this.theme = this.mindMap.getTheme()
+    if (!isBuiltinOrArtTheme(this.theme)) {
+      this.ensureClassicThemes()
+    }
     this.mindMap.on('view_theme_change', this.handleViewThemeChange)
     this.mindMap.on('mappop_art_status', this.handleFontStatus)
     this.fontFallback = hasArtFontFallback(this.theme)
@@ -186,6 +195,19 @@ export default {
   },
   methods: {
     ...mapMutations(['setLocalConfig']),
+
+    async ensureClassicThemes() {
+      if (this.classicsLoaded) return
+      const loaded = await loadClassicThemes(MindMap)
+      if (this._isDestroyed) return
+      this.themeList = [defaultThemeItem, ...loaded.themeList].reverse()
+      this.themeImgMap = loaded.themeImgMap
+      this.classicsLoaded = true
+      const currentTab = this.activeName
+      this.initGroup()
+      if (currentTab) this.activeName = currentTab
+      this.handleDark()
+    },
 
     clearFilters() {
       this.search = ''

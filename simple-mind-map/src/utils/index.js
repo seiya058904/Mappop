@@ -304,25 +304,13 @@ export const debounce = (fn, wait = 300, ctx) => {
   }
 }
 
-//  异步执行任务队列
+//  执行任务队列（布局计算已由 Render.render 统一异步合批，内部步骤直接同步推进，避免嵌套 setTimeout 4ms 钳制）
 export const asyncRun = (taskList, callback = () => {}) => {
-  let index = 0
-  let len = taskList.length
-  if (len <= 0) {
-    return callback()
-  }
-  let loop = () => {
-    if (index >= len) {
-      callback()
-      return
-    }
+  const len = taskList.length
+  for (let index = 0; index < len; index++) {
     taskList[index]()
-    setTimeout(() => {
-      index++
-      loop()
-    }, 0)
   }
-  loop()
+  callback()
 }
 
 // 角度转弧度

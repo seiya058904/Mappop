@@ -48,7 +48,7 @@ class Export {
   }
 
   //  获取svg数据
-  async getSvgData(node) {
+  async getSvgData(node, { skipSerialize = false } = {}) {
     let {
       exportPaddingX,
       exportPaddingY,
@@ -58,18 +58,18 @@ class Export {
       addContentToFooter,
       handleBeingExportSvg
     } = this.mindMap.opt
-    let { svg, svgHTML, clipData } = this.mindMap.getSvgData({
+    let { svg, clipData } = this.mindMap.getSvgData({
       paddingX: exportPaddingX,
       paddingY: exportPaddingY,
       addContentToHeader,
       addContentToFooter,
-      node
+      node,
+      skipSerialize: true
     })
     if (clipData) {
       clipData.paddingX = exportPaddingX
       clipData.paddingY = exportPaddingY
     }
-    let svgIsChange = false
     // svg的image标签，把图片的url转换成data:url类型，否则导出会丢失图片
     const task1 = this.createTransformImgTaskList(
       svg,
@@ -94,7 +94,6 @@ class Export {
       const foreignObjectList = svg.find('foreignObject')
       if (foreignObjectList.length > 0) {
         foreignObjectList[0].add(SVG(`<style>${resetCss}</style>`))
-        svgIsChange = true
       }
       // 如果还开启了数学公式，还要插入katex库的样式
       if (this.mindMap.formula) {
@@ -106,20 +105,15 @@ class Export {
             styleEl.innerHTML = styleText
             addXmlns(styleEl)
             foreignObjectList[0].add(styleEl)
-            svgIsChange = true
           }
         }
       }
     }
     // 自定义处理svg的方法
     if (typeof handleBeingExportSvg === 'function') {
-      svgIsChange = true
       svg = handleBeingExportSvg(svg)
     }
-    // svg节点内容有变，需要重新获取html字符串
-    if (taskList.length > 0 || svgIsChange) {
-      svgHTML = svg.svg()
-    }
+    const svgHTML = skipSerialize ? '' : svg.svg()
     return {
       node: svg,
       str: svgHTML,
@@ -127,14 +121,8 @@ class Export {
     }
   }
 
-  //   svg转png
-  svgToPng(
-    svgSrc,
-    transparent,
-    clipData = null,
-    fitBg = false,
-    format = 'image/png'
-  ) {
+  //   svg渲染到canvas
+  svgToCanvas(svgSrc, transparent, clipData = null, fitBg = false) {
     const { maxCanvasSize, minExportImgCanvasScale } = this.mindMap.opt
     return new Promise((resolve, reject) => {
       const img = new Image()
@@ -251,7 +239,7 @@ class Export {
               imgHeight * scaleY
             )
           }
-          resolve(canvas.toDataURL(format))
+          resolve(canvas)
         } catch (error) {
           reject(error)
         }
@@ -261,6 +249,18 @@ class Export {
       }
       img.src = svgSrc
     })
+  }
+
+  //   svg转png
+  async svgToPng(
+    svgSrc,
+    transparent,
+    clipData = null,
+    fitBg = false,
+    format = 'image/png'
+  ) {
+    const canvas = await this.svgToCanvas(svgSrc, transparent, clipData, fitBg)
+    return canvas.toDataURL(format)
   }
 
   //  在canvas上绘制思维导图背景
@@ -380,6 +380,16 @@ class Export {
     }
     // Start the optional PDF module while the raster export is being prepared.
     const library = plugin.preparePdf?.()
+    if (!transparent && plugin.pdfFromCanvas && typeof CompressionStream === 'function') {
+      this.mindMap.renderer.textEdit.hideEditTextBox()
+      const { str, clipData } = await this.getSvgData(null)
+      const svgUrl = await this.fixSvgStrAndToBlob(str)
+      const [canvas] = await Promise.all([
+        this.svgToCanvas(svgUrl, false, clipData, fitBg),
+        library
+      ])
+      return plugin.pdfFromCanvas(canvas)
+    }
     const [img] = await Promise.all([
       this.png(name, transparent, null, fitBg),
       library
@@ -401,7 +411,7 @@ class Export {
   //  导出为svg
   async svg(name) {
     this.mindMap.renderer.textEdit.hideEditTextBox()
-    const { node } = await this.getSvgData()
+    const { node } = await this.getSvgData(null, { skipSerialize: true })
     node.first().before(SVG(`<title>${name}</title>`))
     await this.drawBackgroundToSvg(node)
     const str = node.svg()

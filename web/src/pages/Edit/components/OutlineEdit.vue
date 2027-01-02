@@ -105,7 +105,9 @@ export default {
       if (val) {
         this.refresh()
         this.$nextTick(() => {
-          document.body.appendChild(this.$refs.outlineEditContainer)
+          if (this.isOutlineEdit && this.$refs.outlineEditContainer) {
+            document.body.appendChild(this.$refs.outlineEditContainer)
+          }
         })
       }
     }

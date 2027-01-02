@@ -34,6 +34,7 @@
 import Sidebar from './Sidebar.vue'
 import { mapState, mapMutations } from 'vuex'
 import { formulaList } from '@/config/constant'
+import { ensureFormulaPlugin } from '@/utils/lazyAssets'
 
 export default {
   components: {
@@ -58,9 +59,13 @@ export default {
     })
   },
   watch: {
-    activeSidebar(val) {
+    async activeSidebar(val) {
       if (val === 'formulaSidebar') {
         this.$refs.sidebar.show = true
+        if (this.list.length === 0) {
+          await ensureFormulaPlugin(this.mindMap)
+          if (!this._isDestroyed) this.init()
+        }
       } else {
         this.$refs.sidebar.show = false
       }
@@ -73,13 +78,15 @@ export default {
     this.$bus.$off('node_active', this.handleNodeActive)
   },
   mounted() {
-    this.init()
+    if (window.katex && this.mindMap && this.mindMap.formula) {
+      this.init()
+    }
   },
   methods: {
     ...mapMutations(['setActiveSidebar']),
 
     init() {
-      if (!window.katex) return
+      if (!window.katex || !this.mindMap || !this.mindMap.formula) return
       this.list = formulaList.map(item => {
         return {
           overview: window.katex.renderToString(
@@ -101,12 +108,14 @@ export default {
       }
     },
 
-    confirm() {
+    async confirm() {
       if (!this.localConfig.openNodeRichText) {
         return this.$message.warning(this.$t('formulaSidebar.tip'))
       }
       let str = this.formulaText.trim()
       if (!str) return
+      await ensureFormulaPlugin(this.mindMap)
+      if (this._isDestroyed) return
       this.mindMap.execCommand('INSERT_FORMULA', str)
     }
   }

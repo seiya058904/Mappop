@@ -205,7 +205,10 @@ function customNodeContentRealtimeLayout() {
   // 节点形状
   this.shapeNode = this.shapeInstance.createShape()
   this.shapeNode.addClass('smm-node-shape')
-  this.shapeNode.translate(halfBorderWidth, halfBorderWidth)
+  this.shapeNode.node.setAttribute(
+    'transform',
+    `matrix(1,0,0,1,${halfBorderWidth},${halfBorderWidth})`
+  )
   this.style.shape(this.shapeNode)
   this.group.add(this.shapeNode)
   // 渲染一个隐藏的矩形区域，用来触发展开收起按钮的显示
@@ -249,7 +252,10 @@ function layout() {
   // 节点形状
   this.shapeNode = this.shapeInstance.createShape()
   this.shapeNode.addClass('smm-node-shape')
-  this.shapeNode.translate(halfBorderWidth, halfBorderWidth)
+  this.shapeNode.node.setAttribute(
+    'transform',
+    `matrix(1,0,0,1,${halfBorderWidth},${halfBorderWidth})`
+  )
   this.style.shape(this.shapeNode)
   this.group.add(this.shapeNode)
   // 渲染一个隐藏的矩形区域，用来触发展开收起按钮的显示
@@ -348,8 +354,8 @@ function layout() {
     textContentOffsetX += this._prefixData.width + textContentMargin
   }
   // icon
-  let iconNested = new G()
   if (this._iconData && this._iconData.length > 0) {
+    let iconNested = new G()
     let iconLeft = 0
     this._iconData.forEach(item => {
       item.node
@@ -366,15 +372,24 @@ function layout() {
     const oldX = this._textData.node.attr('data-offsetx') || 0
     this._textData.node.attr('data-offsetx', textContentOffsetX)
     // 修复safari浏览器节点存在图标时文字位置不正确的问题
-    ;(this._textData.nodeContent || this._textData.node)
-      .x(-oldX) // 修复非富文本模式下同时存在图标和换行的文本时，被收起和展开时图标与文字距离会逐渐拉大的问题
-      .x(textContentOffsetX)
-      .y((textContentHeight - this._textData.height) / 2)
+    const textTarget = this._textData.nodeContent || this._textData.node
+    if (this._textData.nodeContent) {
+      textTarget
+        .x(textContentOffsetX)
+        .y((textContentHeight - this._textData.height) / 2)
+    } else {
+      textTarget
+        .x(-oldX) // 修复非富文本模式下同时存在图标和换行的文本时，被收起和展开时图标与文字距离会逐渐拉大的问题
+        .x(textContentOffsetX)
+        .y((textContentHeight - this._textData.height) / 2)
+    }
     // 如果开启了文本编辑实时渲染，需要判断当前渲染的节点是否是正在编辑的节点，是的话将透明度设置为0不显示
     if (openRealtimeRenderOnNodeTextEdit) {
-      this._textData.node.opacity(
+      const targetOpacity =
         this.mindMap.renderer.textEdit.getCurrentEditNode() === this ? 0 : 1
-      )
+      if (targetOpacity !== 1 || this._textData.node.attr('opacity') != null) {
+        this._textData.node.opacity(targetOpacity)
+      }
     }
     textContentNested.add(this._textData.node)
     textContentOffsetX += this._textData.width + textContentMargin
@@ -388,8 +403,8 @@ function layout() {
     textContentOffsetX += this._hyperlinkData.width + textContentMargin
   }
   // 标签
-  let tagNested = new G()
   if (hasTagContent) {
+    let tagNested = new G()
     if (tagIsBottom) {
       // 标签显示在文字下方
       let tagLeft = 0
@@ -457,8 +472,18 @@ function layout() {
     }
   })
   this.group.add(textContentNested)
-  // 文字内容整体
-  const { width: bboxWidth, height: bboxHeight } = textContentNested.bbox()
+  // 文字内容整体：标准富文本（foreignObject）及已知尺寸图标的包围盒与预计算尺寸严格一致，无需触发布局回流的 getBBox()
+  const canUseAnalyticBBox =
+    this._textData &&
+    this._textData.nodeContent &&
+    !hasTagContent &&
+    !this._prefixData &&
+    !this._postfixData &&
+    this.mindMap.nodeInnerPrefixList.length === 0 &&
+    this.mindMap.nodeInnerPostfixList.length === 0
+  const { width: bboxWidth, height: bboxHeight } = canUseAnalyticBBox
+    ? { width: textContentWidth, height: textContentHeightWithTag }
+    : textContentNested.bbox()
   let translateX = 0
   let translateY = 0
   switch (imgPlacement) {
@@ -485,7 +510,10 @@ function layout() {
       translateY = height / 2 - bboxHeight / 2
       break
   }
-  textContentNested.translate(translateX, translateY)
+  textContentNested.node.setAttribute(
+    'transform',
+    `matrix(1,0,0,1,${translateX},${translateY})`
+  )
   this.addHoverNode(width, height)
   if (this._customContentAddToNodeAdd && this._customContentAddToNodeAdd.el) {
     const foreignObject = createForeignObjectNode(

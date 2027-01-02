@@ -500,21 +500,18 @@ class MindMap {
   //  获取思维导图数据，节点树、主题、布局等
   getData(withConfig) {
     let nodeData = this.command.getCopyData()
-    let data = {}
     if (withConfig) {
-      data = {
+      return {
         layout: this.getLayout(),
         root: nodeData,
         theme: {
           template: this.getTheme(),
-          config: this.getCustomThemeConfig()
+          config: simpleDeepClone(this.getCustomThemeConfig())
         },
-        view: this.view.getTransformData()
+        view: simpleDeepClone(this.view.getTransformData())
       }
-    } else {
-      data = nodeData
     }
-    return simpleDeepClone(data)
+    return nodeData
   }
 
   //  导出
@@ -569,7 +566,8 @@ class MindMap {
     ignoreWatermark = false,
     addContentToHeader,
     addContentToFooter,
-    node
+    node,
+    skipSerialize = false
   } = {}) {
     const { watermarkConfig, openPerformance } = this.opt
     // 如果开启了性能模式，那么需要先渲染所有节点
@@ -683,7 +681,7 @@ class MindMap {
     }
     return {
       svg: clone, // 思维导图图形的整体svg元素，包括：svg（画布容器）、g（实际的思维导图组）
-      svgHTML: clone.svg(), // svg字符串
+      svgHTML: skipSerialize ? '' : clone.svg(), // svg字符串
       clipData,
       rect: {
         ...rect, // 思维导图图形未缩放时的位置尺寸等信息

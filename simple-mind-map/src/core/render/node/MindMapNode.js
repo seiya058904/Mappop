@@ -1,6 +1,7 @@
 import Style from './Style'
 import Shape from './Shape'
-import { G, Rect, Text, SVG } from '@svgdotjs/svg.js'
+import { G, Rect, Text, SVG, Path } from '@svgdotjs/svg.js'
+import { serializeNodeDataSnapshot } from '../../../layouts/Base'
 import nodeGeneralizationMethods from './nodeGeneralization'
 import nodeExpandBtnMethods from './nodeExpandBtn'
 import nodeCommandWrapsMethods from './nodeCommandWraps'
@@ -22,6 +23,10 @@ class MindMapNode {
     this.nodeData = this.handleData(opt.data || {})
     // 保存本次更新时的节点数据快照
     this.nodeDataSnapshot = ''
+    this._pendingDataSnapshot = null
+    this._tx = 0
+    this._ty = 0
+    this._lastActiveClass = null
     // uid
     this.uid = opt.uid
     // 控制实例
@@ -531,13 +536,23 @@ class MindMapNode {
     this.renderGeneralization(forceRender)
     // 更新协同头像
     if (this.updateUserListNode) this.updateUserListNode()
-    // 更新节点位置
-    const t = this.group.transform()
-    // 保存一份当前节点数据快照
-    this.nodeDataSnapshot = readonly ? '' : JSON.stringify(this.getData())
-    // 节点位置变化才更新，因为即使值没有变化属性设置操作也是耗时的
-    if (this.left !== t.translateX || this.top !== t.translateY) {
-      this.group.translate(this.left - t.translateX, this.top - t.translateY)
+    // 保存一份当前节点数据快照（复用 createNode 已计算的快照，避免重复序列化）
+    if (readonly) {
+      this.nodeDataSnapshot = ''
+    } else if (this._pendingDataSnapshot !== null) {
+      this.nodeDataSnapshot = this._pendingDataSnapshot
+      this._pendingDataSnapshot = null
+    } else {
+      this.nodeDataSnapshot = serializeNodeDataSnapshot(this.getData())
+    }
+    // 节点位置变化才更新，避免频繁解析 SVG transform 矩阵
+    if (this.left !== this._tx || this.top !== this._ty) {
+      this._tx = this.left
+      this._ty = this.top
+      this.group.node.setAttribute(
+        'transform',
+        `matrix(1,0,0,1,${this._tx},${this._ty})`
+      )
     }
   }
 
@@ -575,7 +590,9 @@ class MindMapNode {
   // 更新节点激活状态
   updateNodeActiveClass() {
     if (!this.group) return
-    const isActive = this.getData('isActive')
+    const isActive = !!this.getData('isActive')
+    if (this._lastActiveClass === isActive) return
+    this._lastActiveClass = isActive
     this.group[isActive ? 'addClass' : 'removeClass']('active')
   }
 
@@ -617,19 +634,30 @@ class MindMapNode {
       this.isRoot
     ) {
       if (!this.group) {
-        // 创建组
+        // 创建组：离屏完成 layout/update 后统一并入 DocumentFragment，避免逐节点活体插入触发重排
         this.group = new G()
+        this._tx = 0
+        this._ty = 0
+        this._lastActiveClass = null
         this.group.addClass('smm-node')
         this.group.css({
           cursor: 'default'
         })
         this.bindGroupEvent()
-        this.nodeDraw.add(this.group)
         this.layout()
         this.update(forceRender)
-      } else {
-        if (!this.nodeDraw.has(this.group)) {
+        if (this.renderer._nodeRenderFragment) {
+          this.renderer._nodeRenderFragment.appendChild(this.group.node)
+        } else {
           this.nodeDraw.add(this.group)
+        }
+      } else {
+        if (this.group.node.parentNode !== this.nodeDraw.node) {
+          if (this.renderer._nodeRenderFragment) {
+            this.renderer._nodeRenderFragment.appendChild(this.group.node)
+          } else {
+            this.nodeDraw.add(this.group)
+          }
         }
         if (this.needLayout) {
           this.needLayout = false
@@ -673,6 +701,9 @@ class MindMapNode {
     // 手动插入的节点立即获得焦点并且开启编辑模式
     if (this.nodeData.inserting) {
       delete this.nodeData.inserting
+      if (this.renderer.flushRenderFragments) {
+        this.renderer.flushRenderFragments()
+      }
       this.active()
       // setTimeout(() => {
       this.mindMap.emit('node_dblclick', this, null, true)
@@ -717,6 +748,9 @@ class MindMapNode {
     this.group.remove()
     this.removeGeneralization()
     this.group = null
+    this._tx = 0
+    this._ty = 0
+    this._lastActiveClass = null
   }
 
   //  隐藏节点
@@ -826,9 +860,17 @@ class MindMapNode {
     }
     if (childrenLen > this._lines.length) {
       // 创建缺少的线
-      new Array(childrenLen - this._lines.length).fill(0).forEach(() => {
-        this._lines.push(this.lineDraw.path())
-      })
+      const need = childrenLen - this._lines.length
+      const frag = this.renderer._lineRenderFragment
+      for (let i = 0; i < need; i++) {
+        if (frag) {
+          const line = new Path()
+          frag.appendChild(line.node)
+          this._lines.push(line)
+        } else {
+          this._lines.push(this.lineDraw.path())
+        }
+      }
     } else if (childrenLen < this._lines.length) {
       // 删除多余的线
       this._lines.slice(childrenLen).forEach(line => {

@@ -141,7 +141,9 @@ export default class Shape {
     if (customCreateNodePath) {
       return SVG(customCreateNodePath(pathStr))
     }
-    return new Path().plot(pathStr)
+    const path = new Path()
+    path.node.setAttribute('d', pathStr)
+    return path
   }
 
   // 创建多边形节点
@@ -156,21 +158,8 @@ export default class Shape {
   // 创建矩形
   createRect() {
     let { width, height } = this.getNodeSize()
-    let borderRadius = this.node.style.merge('borderRadius')
-    const pathStr = `
-      M${borderRadius},0
-      L${width - borderRadius},0
-      C${width - borderRadius},0 ${width},${0} ${width},${borderRadius}
-      L${width},${height - borderRadius}
-      C${width},${height - borderRadius} ${width},${height} ${
-      width - borderRadius
-    },${height}
-      L${borderRadius},${height}
-      C${borderRadius},${height} ${0},${height} ${0},${height - borderRadius}
-      L${0},${borderRadius}
-      C${0},${borderRadius} ${0},${0} ${borderRadius},${0}
-      Z
-    `
+    let r = this.node.style.merge('borderRadius')
+    const pathStr = `M${r},0 L${width - r},0 C${width - r},0 ${width},0 ${width},${r} L${width},${height - r} C${width},${height - r} ${width},${height} ${width - r},${height} L${r},${height} C${r},${height} 0,${height} 0,${height - r} L0,${r} C0,${r} 0,0 ${r},0 Z`
     return this.createPath(pathStr)
   }
 

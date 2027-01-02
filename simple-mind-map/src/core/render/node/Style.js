@@ -95,8 +95,9 @@ class Style {
     }
     let value = ''
     // 优先使用节点本身的样式
-    if (this.getSelfStyle(prop) !== undefined) {
-      value = this.getSelfStyle(prop)
+    const selfValue = this.getSelfStyle(prop)
+    if (selfValue !== undefined) {
+      value = selfValue
     } else if (defaultConfig[prop] !== undefined) {
       // 否则使用对应层级的样式
       value = defaultConfig[prop]
@@ -104,10 +105,8 @@ class Style {
       // 否则使用最外层样式
       value = themeConfig[prop]
     }
-    if (!useRoot) {
-      this.addToEffectiveStyles({
-        [prop]: value
-      })
+    if (!useRoot && this.ctx.mindMap.painter) {
+      this.ctx.effectiveStyles[prop] = value
     }
     return value
   }
@@ -126,10 +125,7 @@ class Style {
   addToEffectiveStyles(styles) {
     // effectiveStyles目前只提供给格式刷插件使用，所以如果没有注册该插件，那么不需要保存该数据
     if (!this.ctx.mindMap.painter) return
-    this.ctx.effectiveStyles = {
-      ...this.ctx.effectiveStyles,
-      ...styles
-    }
+    Object.assign(this.ctx.effectiveStyles, styles)
   }
 
   //  矩形
@@ -249,26 +245,47 @@ class Style {
   //  连线
   line(line, { width, color, dasharray } = {}, enableMarker, childNode) {
     const { customHandleLine } = this.ctx.mindMap.opt
-    if (typeof customHandleLine === 'function') {
+    const hasCustom = typeof customHandleLine === 'function'
+    if (hasCustom) {
       customHandleLine(this.ctx, line, { width, color, dasharray })
     }
-    line.stroke({ color, dasharray, width }).fill({ color: 'none' })
+    const theme = this.ctx.mindMap.getTheme()
+    const showMarker = enableMarker ? !!this.merge('showLineMarker', true) : false
+    const childNodeStyle = enableMarker ? childNode.style : null
+    const markerDir = showMarker ? childNodeStyle.merge('lineMarkerDir') : ''
+    const cached = line._smmLineStyle
+    const baseSame =
+      !hasCustom &&
+      cached &&
+      cached.theme === theme &&
+      cached.width === width &&
+      cached.color === color &&
+      cached.dasharray === dasharray
+    if (!baseSame) {
+      line.stroke({ color, dasharray, width }).fill({ color: 'none' })
+      line._mappopArtLine = null
+    }
     // 可以显示箭头
     if (enableMarker) {
-      const showMarker = this.merge('showLineMarker', true)
-      const childNodeStyle = childNode.style
       // 显示箭头
       if (showMarker) {
-        // 创建子节点箭头标记
-        childNodeStyle._marker =
-          childNodeStyle._marker || childNodeStyle.createMarker()
-        // 设置样式
-        childNodeStyle._markerPath.stroke({ color }).fill({ color })
-        // 箭头位置可能会发生改变，所以需要先删除
-        line.attr('marker-start', '')
-        line.attr('marker-end', '')
-        const dir = childNodeStyle.merge('lineMarkerDir')
-        line.marker(dir, childNodeStyle._marker)
+        const markerUnchanged =
+          baseSame &&
+          cached.showMarker &&
+          cached.markerDir === markerDir &&
+          childNodeStyle._marker &&
+          cached.marker === childNodeStyle._marker
+        if (!markerUnchanged) {
+          // 创建子节点箭头标记
+          childNodeStyle._marker =
+            childNodeStyle._marker || childNodeStyle.createMarker()
+          // 设置样式
+          childNodeStyle._markerPath.stroke({ color }).fill({ color })
+          // 箭头位置可能会发生改变，所以需要先删除
+          line.attr('marker-start', '')
+          line.attr('marker-end', '')
+          line.marker(markerDir, childNodeStyle._marker)
+        }
       } else if (childNodeStyle._marker) {
         // 不显示箭头，则删除该子节点的箭头标记
         line.attr('marker-start', '')
@@ -276,6 +293,15 @@ class Style {
         childNodeStyle._marker.remove()
         childNodeStyle._marker = null
       }
+    }
+    line._smmLineStyle = {
+      theme,
+      width,
+      color,
+      dasharray,
+      showMarker,
+      markerDir,
+      marker: showMarker && childNodeStyle ? childNodeStyle._marker : null
     }
   }
 

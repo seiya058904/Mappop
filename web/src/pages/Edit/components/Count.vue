@@ -46,24 +46,43 @@ export default {
   methods: {
     // 监听数据变化
     onDataChange(data) {
-      this.textStr = ''
-      this.words = 0
-      this.num = 0
-      this.walk(data)
-      countEl.innerHTML = this.textStr
-      this.words = countEl.textContent.length
-    },
-
-    // 遍历
-    walk(data) {
-      if (!data) return
-      this.num++
-      this.textStr += String(data.data.text) || ''
-      if (data.children && data.children.length > 0) {
-        data.children.forEach(item => {
-          this.walk(item)
-        })
+      if (!data) {
+        this.num = 0
+        this.words = 0
+        return
       }
+      let num = 0
+      let plainLen = 0
+      const richParts = []
+      const stack = [data]
+      while (stack.length > 0) {
+        const cur = stack.pop()
+        if (!cur) continue
+        num++
+        const nodeData = cur.data
+        if (nodeData && nodeData.text != null) {
+          const text = String(nodeData.text)
+          if (nodeData.richText) {
+            richParts.push(text)
+          } else {
+            plainLen += text.length
+          }
+        }
+        const children = cur.children
+        if (children && children.length > 0) {
+          for (let i = children.length - 1; i >= 0; i--) {
+            stack.push(children[i])
+          }
+        }
+      }
+      let richLen = 0
+      if (richParts.length > 0) {
+        countEl.innerHTML = richParts.join('')
+        richLen = countEl.textContent.length
+        countEl.textContent = ''
+      }
+      this.num = num
+      this.words = plainLen + richLen
     }
   }
 }

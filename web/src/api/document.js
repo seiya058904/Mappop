@@ -1,6 +1,6 @@
 import Vue from 'vue'
 import store from '@/store'
-import { Loading } from 'element-ui'
+import Loading from 'element-ui/lib/loading'
 import {
   createDocumentSession,
   DRAFT_KEY,

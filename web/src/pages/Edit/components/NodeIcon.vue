@@ -25,13 +25,14 @@
 
 <script>
 import { nodeIconList } from 'simple-mind-map/src/svg/icons'
-import icon from '@/config/icon'
+import { loadNodeIcons } from '@/utils/lazyAssets'
 
 // 节点图标内容设置
 export default {
   data() {
     return {
-      nodeIconList: [...nodeIconList, ...icon],
+      nodeIconList: [...nodeIconList],
+      iconsLoaded: false,
       dialogVisible: false,
       iconList: [],
       activeNodes: []
@@ -56,8 +57,14 @@ export default {
       }
     },
 
-    handleShowNodeIcon() {
+    async handleShowNodeIcon() {
       this.dialogVisible = true
+      if (!this.iconsLoaded) {
+        const icons = await loadNodeIcons()
+        if (this._isDestroyed) return
+        this.nodeIconList = [...nodeIconList, ...icons]
+        this.iconsLoaded = true
+      }
     },
 
     getHtml(icon) {

@@ -160,55 +160,86 @@ function createRichTextNode(specifyText) {
     })
   }
   // 节点的富文本样式数据
-  const nodeTextStyleList = []
   const nodeRichTextStyles = getNodeRichTextStyles(this)
-  Object.keys(nodeRichTextStyles).forEach(prop => {
-    nodeTextStyleList.push([prop, nodeRichTextStyles[prop]])
-  })
-  // 测量文本大小
-  if (!this.mindMap.commonCaches.measureRichtextNodeTextSizeEl) {
-    this.mindMap.commonCaches.measureRichtextNodeTextSizeEl =
-      document.createElement('div')
-    this.mindMap.commonCaches.measureRichtextNodeTextSizeEl.style.position =
-      'fixed'
-    this.mindMap.commonCaches.measureRichtextNodeTextSizeEl.style.left =
-      '-999999px'
-    this.mindMap.el.appendChild(
-      this.mindMap.commonCaches.measureRichtextNodeTextSizeEl
-    )
-  }
-  const div = this.mindMap.commonCaches.measureRichtextNodeTextSizeEl
-  // 应用节点的文本样式
-  nodeTextStyleList.forEach(([prop, value]) => {
-    div.style[prop] = value
-  })
-  div.style.lineHeight = 1.2
-  const html = `<div>${text}</div>`
-  div.innerHTML = html
-  const el = div.children[0]
-  el.classList.add('smm-richtext-node-wrap')
-  addXmlns(el)
-  el.style.maxWidth = textAutoWrapWidth + 'px'
-  if (hasCustomWidth) {
-    el.style.width = this.customTextWidth + 'px'
+  const nodeTextStyleList = Object.keys(nodeRichTextStyles).map(prop => [
+    prop,
+    nodeRichTextStyles[prop]
+  ])
+  let width = 0
+  let height = 0
+  let el = null
+  const batchCache =
+    typeof specifyText !== 'string' && this.mindMap.renderer._richTextMeasureCache
+  const cached = batchCache ? batchCache.get(this.nodeData.data) : null
+  if (
+    cached &&
+    cached.text === text &&
+    cached.maxWidth === textAutoWrapWidth &&
+    cached.hasCustomWidth === hasCustomWidth
+  ) {
+    batchCache.delete(this.nodeData.data)
+    el = cached.el
+    width = cached.width
+    height = cached.height
   } else {
-    el.style.width = ''
-  }
-  let { width, height } = el.getBoundingClientRect()
-  // 如果文本为空，那么需要计算一个默认高度
-  if (height <= 0) {
-    div.innerHTML = `<p>${emptyTextMeasureHeightText}</p>`
-    let elTmp = div.children[0]
-    elTmp.classList.add('smm-richtext-node-wrap')
-    height = elTmp.getBoundingClientRect().height
+    // 测量文本大小
+    if (!this.mindMap.commonCaches.measureRichtextNodeTextSizeEl) {
+      this.mindMap.commonCaches.measureRichtextNodeTextSizeEl =
+        document.createElement('div')
+      this.mindMap.commonCaches.measureRichtextNodeTextSizeEl.style.position =
+        'fixed'
+      this.mindMap.commonCaches.measureRichtextNodeTextSizeEl.style.left =
+        '-999999px'
+      this.mindMap.el.appendChild(
+        this.mindMap.commonCaches.measureRichtextNodeTextSizeEl
+      )
+    }
+    const div = this.mindMap.commonCaches.measureRichtextNodeTextSizeEl
+    // 应用节点的文本样式
+    nodeTextStyleList.forEach(([prop, value]) => {
+      if (div.style[prop] !== value) {
+        div.style[prop] = value
+      }
+    })
+    if (div.style.lineHeight !== '1.2') {
+      div.style.lineHeight = 1.2
+    }
+    const html = `<div>${text}</div>`
     div.innerHTML = html
+    el = div.children[0]
+    el.classList.add('smm-richtext-node-wrap')
+    addXmlns(el)
+    el.style.maxWidth = textAutoWrapWidth + 'px'
+    if (hasCustomWidth) {
+      el.style.width = this.customTextWidth + 'px'
+    } else {
+      el.style.width = ''
+    }
+    let rect = el.getBoundingClientRect()
+    width = rect.width
+    height = rect.height
+    // 如果文本为空，那么需要计算一个默认高度
+    if (height <= 0) {
+      div.innerHTML = `<p>${emptyTextMeasureHeightText}</p>`
+      let elTmp = div.children[0]
+      elTmp.classList.add('smm-richtext-node-wrap')
+      height = elTmp.getBoundingClientRect().height
+      div.innerHTML = html
+      el = div.children[0]
+      el.classList.add('smm-richtext-node-wrap')
+      addXmlns(el)
+      el.style.maxWidth = textAutoWrapWidth + 'px'
+      if (hasCustomWidth) {
+        el.style.width = this.customTextWidth + 'px'
+      }
+    }
+    width = Math.min(Math.ceil(width) + 1, textAutoWrapWidth) // 修复getBoundingClientRect方法对实际宽度是小数的元素获取到的值是整数，导致宽度不够文本发生换行的问题
+    height = Math.ceil(height)
   }
-  width = Math.min(Math.ceil(width) + 1, textAutoWrapWidth) // 修复getBoundingClientRect方法对实际宽度是小数的元素获取到的值是整数，导致宽度不够文本发生换行的问题
-  height = Math.ceil(height)
   g.attr('data-width', width)
   g.attr('data-height', height)
   const foreignObject = createForeignObjectNode({
-    el: div.children[0],
+    el,
     width,
     height
   })
@@ -256,21 +287,30 @@ function createTextNode(specifyText) {
     this.mindMap.opt
   let isMultiLine = textArr.length > 1
   textArr.forEach((item, index) => {
-    let arr = item.split('')
-    let lines = []
-    let line = []
-    while (arr.length) {
-      let str = arr.shift()
-      let text = [...line, str].join('')
-      if (measureText(text, this.style).width <= maxWidth) {
-        line.push(str)
-      } else {
-        lines.push(line.join(''))
-        line = [str]
-      }
+    if (!item || measureText(item, this.style).width <= maxWidth) {
+      return
     }
-    if (line.length > 0) {
-      lines.push(line.join(''))
+    const chars = item.split('')
+    const lines = []
+    let start = 0
+    while (start < chars.length) {
+      let lo = start + 1
+      let hi = chars.length
+      let best = start + 1
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1
+        if (
+          measureText(chars.slice(start, mid).join(''), this.style).width <=
+          maxWidth
+        ) {
+          best = mid
+          lo = mid + 1
+        } else {
+          hi = mid - 1
+        }
+      }
+      lines.push(chars.slice(start, best).join(''))
+      start = best
     }
     if (lines.length > 1) {
       isMultiLine = true

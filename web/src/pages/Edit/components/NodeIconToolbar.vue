@@ -13,10 +13,8 @@
   
 <script>
 import { nodeIconList as _nodeIconList } from 'simple-mind-map/src/svg/icons'
-import icon from '@/config/icon'
+import { loadNodeIcons } from '@/utils/lazyAssets'
 import { mapState, mapMutations } from 'vuex'
-
-const allIconList = [..._nodeIconList, ...icon]
 
 export default {
     props: {
@@ -65,14 +63,18 @@ export default {
     methods: {
         ...mapMutations(['setActiveSidebar']),
 
-        show(node, icon) {
+        async show(node, icon) {
             this.node = node
             this.iconType = icon.split('_')[0]
             this.iconName = icon.split('_')[1]
             this.nodeIconList = node.getData('icon') || []
-            this.iconList = [...allIconList.find((item) => {
+            const extraIcons = await loadNodeIcons()
+            if (this._isDestroyed || this.node !== node) return
+            const allIconList = [..._nodeIconList, ...extraIcons]
+            const group = allIconList.find((item) => {
                 return item.type === this.iconType
-            }).list]
+            })
+            this.iconList = group ? [...group.list] : []
             this.updatePos()
             this.showNodeIconToolbar = true
             if (this.activeSidebar === 'nodeIconSidebar') {

@@ -1,7 +1,29 @@
 import MindMapNode from '../core/render/node/MindMapNode'
-import { CONSTANTS, initRootNodePositionMap } from '../constants/constant'
+import {
+  CONSTANTS,
+  initRootNodePositionMap,
+  richTextSupportStyleList
+} from '../constants/constant'
 import Lru from '../utils/Lru'
-import { createUid } from '../utils/index'
+import {
+  createUid,
+  walk,
+  isUndef,
+  checkIsRichText,
+  removeRichTextStyes,
+  addXmlns
+} from '../utils/index'
+
+export const serializeNodeDataSnapshot = data => {
+  if (!data) return ''
+  const hasActive = Object.prototype.hasOwnProperty.call(data, 'isActive')
+  const hasExpand = Object.prototype.hasOwnProperty.call(data, 'expand')
+  if (!hasActive && !hasExpand) return JSON.stringify(data)
+  const copy = { ...data }
+  if (hasActive) delete copy.isActive
+  if (hasExpand) delete copy.expand
+  return JSON.stringify(copy)
+}
 
 //  布局基类
 class Base {
@@ -66,19 +88,212 @@ class Base {
     }
   }
 
-  // 节点节点数据是否发生了改变
-  checkIsNodeDataChange(lastData, curData) {
-    if (lastData) {
-      // 对比忽略激活状态和展开收起状态
-      lastData = typeof lastData === 'string' ? JSON.parse(lastData) : lastData
-      lastData.isActive = curData.isActive
-      lastData.expand = curData.expand
-      lastData = JSON.stringify(lastData)
-    } else {
+  // 节点数据是否发生了改变（忽略 isActive/expand，避免重复 JSON.parse/stringify）
+  checkIsNodeDataChange(lastData, curData, curSnapshot) {
+    if (!lastData) {
       // 只在都有数据时才进行对比
       return false
     }
-    return lastData !== JSON.stringify(curData)
+    const prevSnapshot =
+      typeof lastData === 'string'
+        ? lastData
+        : serializeNodeDataSnapshot(lastData)
+    const nextSnapshot =
+      curSnapshot !== undefined
+        ? curSnapshot
+        : serializeNodeDataSnapshot(curData)
+    return prevSnapshot !== nextSnapshot
+  }
+
+  // 批量单次回流预测量富文本节点尺寸，避免大导图逐节点 getBoundingClientRect 强制回流
+  preMeasureRichTextNodes() {
+    this.renderer._richTextMeasureCache = null
+    const renderTree = this.renderer.renderTree
+    if (
+      !renderTree ||
+      this.mindMap.opt.isUseCustomNodeContent ||
+      typeof document === 'undefined'
+    ) {
+      return
+    }
+    const isReRender = this.renderer.reRender
+    const isResizeSource = this.checkIsNeedResizeSources()
+    const {
+      textAutoWrapWidth,
+      emptyTextMeasureHeightText,
+      enableDragModifyNodeWidth
+    } = this.mindMap.opt
+    const enableCustomWidth = !!(
+      enableDragModifyNodeWidth && this.mindMap.richText
+    )
+    const themeConfig = this.mindMap.themeConfig
+    const items = []
+    walk(
+      renderTree,
+      null,
+      (cur, parent, isRoot, layerIndex) => {
+        const d = cur.data
+        if (d && d.richText) {
+          let needsMeasure = isReRender || isResizeSource || !!d.resetRichText || !!d.needUpdate
+          if (!needsMeasure) {
+            const existing =
+              cur._node ||
+              this.lru.get(d.uid) ||
+              this.renderer.lastNodeCache[d.uid]
+            if (!existing) {
+              needsMeasure = true
+            } else if (this.checkIsLayerTypeChange(existing.layerIndex, layerIndex)) {
+              needsMeasure = true
+            }
+          }
+          if (needsMeasure) {
+            let text = d.text
+            if (d.resetRichText) {
+              delete d.resetRichText
+              if (!isUndef(text)) {
+                text = checkIsRichText(text)
+                  ? removeRichTextStyes(text)
+                  : `<p>${text}</p>`
+                d.text = text
+              }
+            }
+            const customTextWidth = d.customTextWidth || undefined
+            const hasCustomWidth =
+              enableCustomWidth && customTextWidth !== undefined
+            const maxWidth = hasCustomWidth ? customTextWidth : textAutoWrapWidth
+            const defaultConfig =
+              layerIndex === 0
+                ? themeConfig.root
+                : layerIndex === 1
+                ? themeConfig.second
+                : themeConfig.node
+            const styles = {}
+            let styleKey = ''
+            for (let i = 0; i < richTextSupportStyleList.length; i++) {
+              const prop = richTextSupportStyleList[i]
+              let val =
+                d[prop] !== undefined
+                  ? d[prop]
+                  : defaultConfig[prop] !== undefined
+                  ? defaultConfig[prop]
+                  : themeConfig[prop]
+              if (prop === 'fontSize') val = val + 'px'
+              styles[prop] = val
+              styleKey += val + '|'
+            }
+            items.push({
+              data: d,
+              text,
+              maxWidth,
+              hasCustomWidth,
+              customTextWidth,
+              styles,
+              styleKey
+            })
+          }
+        }
+        if (cur.data && cur.data.expand === false) {
+          return true
+        }
+      },
+      null,
+      true,
+      0
+    )
+    if (items.length < 4) {
+      return
+    }
+    let container = this.mindMap.commonCaches.measureRichtextBatchEl
+    if (!container) {
+      container = document.createElement('div')
+      container.style.cssText =
+        'position:fixed;left:-999999px;top:0;visibility:hidden;pointer-events:none;'
+      this.mindMap.el.appendChild(container)
+      this.mindMap.commonCaches.measureRichtextBatchEl = container
+    }
+    container.textContent = ''
+    const groups = new Map()
+    const frag = document.createDocumentFragment()
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
+      let group = groups.get(item.styleKey)
+      if (!group) {
+        const groupEl = document.createElement('div')
+        groupEl.style.display = 'flex'
+        groupEl.style.flexDirection = 'column'
+        groupEl.style.alignItems = 'flex-start'
+        groupEl.style.lineHeight = '1.2'
+        for (let j = 0; j < richTextSupportStyleList.length; j++) {
+          const prop = richTextSupportStyleList[j]
+          groupEl.style[prop] = item.styles[prop]
+        }
+        frag.appendChild(groupEl)
+        group = { el: groupEl, emptyHeight: null }
+        groups.set(item.styleKey, group)
+      }
+      const el = document.createElement('div')
+      el.className = 'smm-richtext-node-wrap'
+      addXmlns(el)
+      el.style.maxWidth = item.maxWidth + 'px'
+      if (item.hasCustomWidth) {
+        el.style.width = item.customTextWidth + 'px'
+      }
+      el.innerHTML = item.text
+      group.el.appendChild(el)
+      item.el = el
+      item.group = group
+    }
+    container.appendChild(frag)
+    const cache = new Map()
+    const emptyItems = []
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
+      const rect = item.el.getBoundingClientRect()
+      if (rect.height <= 0) {
+        emptyItems.push({ item, rect })
+      } else {
+        cache.set(item.data, {
+          el: item.el,
+          text: item.text,
+          maxWidth: item.maxWidth,
+          hasCustomWidth: item.hasCustomWidth,
+          width: Math.min(Math.ceil(rect.width) + 1, item.maxWidth),
+          height: Math.ceil(rect.height)
+        })
+      }
+    }
+    if (emptyItems.length > 0) {
+      const emptyProbes = new Map()
+      for (let i = 0; i < emptyItems.length; i++) {
+        const { item } = emptyItems[i]
+        if (!emptyProbes.has(item.group)) {
+          const probe = document.createElement('p')
+          probe.className = 'smm-richtext-node-wrap'
+          probe.textContent = emptyTextMeasureHeightText
+          item.group.el.appendChild(probe)
+          emptyProbes.set(item.group, probe)
+        }
+      }
+      for (let i = 0; i < emptyItems.length; i++) {
+        const { item, rect } = emptyItems[i]
+        const probe = emptyProbes.get(item.group)
+        const h = probe.getBoundingClientRect().height
+        cache.set(item.data, {
+          el: item.el,
+          text: item.text,
+          maxWidth: item.maxWidth,
+          hasCustomWidth: item.hasCustomWidth,
+          width: Math.min(Math.ceil(rect.width) + 1, item.maxWidth),
+          height: Math.ceil(h)
+        })
+      }
+    }
+    // Detach measured elements from batch container before moving into foreignObjects
+    for (const entry of cache.values()) {
+      if (entry.el.parentNode) entry.el.parentNode.removeChild(entry.el)
+    }
+    container.textContent = ''
+    this.renderer._richTextMeasureCache = cache
   }
 
   // 检查库前置或后置内容是否改变了
@@ -165,10 +380,15 @@ class Base {
       // 主题或主题配置改变了
       const isResizeSource = this.checkIsNeedResizeSources()
       // 节点数据改变了
+      const curSnapshot = this.mindMap.opt.readonly
+        ? ''
+        : serializeNodeDataSnapshot(data.data)
       const isNodeDataChange = this.checkIsNodeDataChange(
         data._node.nodeDataSnapshot,
-        data.data
+        data.data,
+        curSnapshot
       )
+      newNode._pendingDataSnapshot = curSnapshot
       // 重新计算节点大小和布局
       if (
         isResizeSource ||
@@ -193,7 +413,8 @@ class Base {
       // 也可以直接复用
       newNode = this.lru.get(uid) || this.renderer.lastNodeCache[uid]
       // 保存该节点上一次的数据
-      const lastData = JSON.stringify(newNode.getData())
+      const lastData =
+        newNode.nodeDataSnapshot || serializeNodeDataSnapshot(newNode.getData())
       // 节点层级改变了
       const isLayerTypeChange = this.checkIsLayerTypeChange(
         newNode.layerIndex,
@@ -213,7 +434,15 @@ class Base {
       // 主题或主题配置改变了需要重新计算节点大小和布局
       const isResizeSource = this.checkIsNeedResizeSources()
       // 点数据改变了
-      const isNodeDataChange = this.checkIsNodeDataChange(lastData, data.data)
+      const curSnapshot = this.mindMap.opt.readonly
+        ? ''
+        : serializeNodeDataSnapshot(data.data)
+      const isNodeDataChange = this.checkIsNodeDataChange(
+        lastData,
+        data.data,
+        curSnapshot
+      )
+      newNode._pendingDataSnapshot = curSnapshot
       // 库前置或后置内容是否改变了
       const isNodeInnerFixChange = this.checkNodeFixChange(
         newNode,
@@ -710,10 +939,13 @@ class Base {
   // 设置连线样式
   setLineStyle(style, line, path, childNode) {
     const transformedPath = this.transformPath(path)
-    if (
-      typeof transformedPath !== 'string' ||
-      line.node.getAttribute('d') !== transformedPath
-    ) {
+    if (typeof transformedPath === 'string') {
+      if (line._smmPath !== transformedPath && line.node.getAttribute('d') !== transformedPath) {
+        line.node.setAttribute('d', transformedPath)
+      }
+      line._smmPath = transformedPath
+    } else {
+      line._smmPath = null
       line.plot(transformedPath)
     }
     style && style(line, childNode, true)

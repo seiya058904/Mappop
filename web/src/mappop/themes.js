@@ -64,18 +64,41 @@ export function registerArtThemes(MindMap) {
 const fontCache = new Map()
 const failedFonts = new Set()
 const fontKeys = theme => theme.font === 'sans' ? ['chinese'] : [theme.font, 'chinese']
-const loadedFontStyles = theme => fontKeys(theme).map(key => fontCache.get(key)?.css)
 const canRegisterFont = () => typeof FontFace !== 'undefined' && document.fonts
+const bufferToBase64 = buffer => {
+  const bytes = new Uint8Array(buffer)
+  const chunks = []
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)))
+  }
+  return btoa(chunks.join(''))
+}
+const getFontCss = key => {
+  const record = fontCache.get(key)
+  if (!record || !record.ready) return ''
+  if (record.css !== null) return record.css
+  if (!record.buffer) {
+    record.css = ''
+    return ''
+  }
+  const font = fonts[key]
+  const data = `data:font/woff2;base64,${bufferToBase64(record.buffer)}`
+  record.css = `@font-face{font-family:"${font.family}";src:url("${data}") format("woff2");font-weight:normal;font-style:normal;}`
+  record.buffer = null
+  return record.css
+}
+const loadedFontStyles = theme => fontKeys(theme).map(getFontCss)
+const areThemeFontsReady = theme => fontKeys(theme).every(key => fontCache.get(key)?.ready)
 export const hasArtFontFallback = value => {
   const theme = findArtTheme(value)
   return !!theme && fontKeys(theme).some(key => failedFonts.has(key))
 }
-// One bounded load per family per session. A failed family stays on a measured
-// fallback until reload; exports cannot silently pretend that font is embedded.
+// One bounded load per family per session. Load binary WOFF2 directly into FontFace
+// on startup/theme switch, and defer base64 CSS encoding until standalone export.
 function prepareFont(key) {
   const cached = fontCache.get(key)
   if (cached) return cached.promise
-  const record = {}
+  const record = { ready: false, css: null, buffer: null }
   const font = fonts[key]
   const controller = new AbortController()
   let expired = false
@@ -90,29 +113,28 @@ function prepareFont(key) {
   const load = fetch(asset(`fonts/${encodeURIComponent(font.file)}`), { signal: controller.signal })
     .then(response => {
       if (!response.ok) throw new Error('Local theme font unavailable')
-      return response.blob()
+      return response.arrayBuffer()
     })
-    .then(blob => new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(reader.result)
-      reader.onerror = reject
-      // The asset is WOFF2 even when a local server adds a charset parameter.
-      reader.readAsDataURL(blob.slice(0, blob.size, 'font/woff2'))
-    }))
-    .then(async data => {
+    .then(async buffer => {
       if (canRegisterFont()) {
-        const face = new FontFace(font.family, `url(${data})`)
+        const face = new FontFace(font.family, buffer)
         await face.load()
         if (!expired) document.fonts.add(face)
+        record.buffer = buffer
+      } else {
+        const data = `data:font/woff2;base64,${bufferToBase64(buffer)}`
+        record.css = `@font-face{font-family:"${font.family}";src:url("${data}") format("woff2");font-weight:normal;font-style:normal;}`
       }
-      return `@font-face{font-family:"${font.family}";src:url("${data}") format("woff2");font-weight:normal;font-style:normal;}`
+      return true
     })
   record.promise = Promise.race([load, deadline]).catch(() => {
     failedFonts.add(key)
-    return ''
-  }).then(css => {
-    record.css = css
-    return css
+    record.css = ''
+    record.buffer = null
+    return false
+  }).then(() => {
+    record.ready = true
+    return record.css || ''
   }).finally(() => clearTimeout(timer))
   fontCache.set(key, record)
   return record.promise
@@ -121,7 +143,7 @@ function prepareFont(key) {
 export function prepareArtTheme(value) {
   const theme = findArtTheme(value)
   if (!theme) return Promise.resolve('')
-  return Promise.all(fontKeys(theme).map(prepareFont)).then(styles => styles.join('\n'))
+  return Promise.all(fontKeys(theme).map(prepareFont)).then(() => '')
 }
 
 const NS = 'http://www.w3.org/2000/svg'
@@ -229,39 +251,70 @@ export function attachArtThemeRuntime(mindMap, { initialFontReady = false } = {}
       fontStyle = svgElement('style', { 'data-mappop-font': id, 'data-theme': theme.value, 'data-font-state': hasArtFontFallback(theme.value) ? 'fallback' : 'ready' })
       // Registered faces already serve the live editor. Large data URLs are
       // only needed in standalone exports, where document.fonts is unavailable.
-      if (!canRegisterFont()) fontStyle.textContent = embeddedFont
+      if (!canRegisterFont()) fontStyle.textContent = loadedFontStyles(theme).join('\n')
       svg.insertBefore(fontStyle, svg.firstChild)
     }
     const custom = mindMap.getCustomThemeConfig()
+    const customLineColorGlobal = custom.lineColor !== undefined
+    const customLineWidthGlobal = custom.lineWidth !== undefined
+    const customLineDashGlobal = custom.lineDasharray !== undefined
+    const customSecond = custom.second
+    const customNode = custom.node
+    const hasBranchPalette = !!theme.branchPalette
+    const hasLineTaper = !!theme.lineTaper
+    const hasLineDash = !!theme.lineDash
+    const lineCap = theme.lineCap || null
+    const hasRainbow = !!mindMap.rainbowLines
     // Manual values at any scope (global, level, node or ancestor) always win.
-    const manual = (child, level, key) => custom[key] !== undefined || (custom[level] && custom[level][key] !== undefined) || !!child.getSelfInhertStyle(key)
-    const visit = (node, branch) => {
+    const visit = (node, branch, ancColor, ancWidth, ancDash) => {
       if (!node) return
       addDecoration(node, theme, id, branch, custom)
-      ;(node.children || []).forEach((child, index) => {
-        const childBranch = node.isRoot ? index : branch
-        const line = node._lines[index]
+      const children = node.children
+      if (!children || !children.length) return
+      const lines = node._lines
+      const isRoot = node.isRoot
+      for (let index = 0; index < children.length; index++) {
+        const child = children[index]
+        const childBranch = isRoot ? index : branch
+        const childData = child.nodeData.data
+        const cColor = ancColor || !!childData.lineColor
+        const cWidth = ancWidth || !!childData.lineWidth
+        const cDash = ancDash || !!childData.lineDasharray
+        const line = lines[index]
         if (line) {
-          const level = child.layerIndex === 1 ? 'second' : 'node'
-          // Respect inherited manual line colors and the upstream rainbow tool.
-          if (theme.branchPalette && !manual(child, level, 'lineColor') && !node.getRainbowLineColor(child)) {
-            line.stroke({ color: branchColor(theme, childBranch) })
+          const isSecond = child.layerIndex === 1
+          const levelCustom = isSecond ? customSecond : customNode
+          let nextColor = null
+          if (hasBranchPalette && !customLineColorGlobal && !(levelCustom && levelCustom.lineColor !== undefined) && !cColor && !(hasRainbow && node.getRainbowLineColor(child))) {
+            nextColor = branchColor(theme, childBranch)
           }
-          // Trunk-to-twig hierarchy: attributes only, no extra DOM per line.
-          if (theme.lineTaper && !manual(child, level, 'lineWidth')) line.attr('stroke-width', depthValue(theme.lineTaper, child.layerIndex))
-          if (theme.lineDash && !manual(child, level, 'lineDasharray')) {
-            const dash = depthValue(theme.lineDash, child.layerIndex)
-            line.attr('stroke-dasharray', dash || 'none')
+          let nextWidth = null
+          if (hasLineTaper && !customLineWidthGlobal && !(levelCustom && levelCustom.lineWidth !== undefined) && !cWidth) {
+            nextWidth = String(depthValue(theme.lineTaper, child.layerIndex))
           }
-          if (theme.lineCap) line.attr('stroke-linecap', theme.lineCap)
+          let nextDash = null
+          if (hasLineDash && !customLineDashGlobal && !(levelCustom && levelCustom.lineDasharray !== undefined) && !cDash) {
+            nextDash = depthValue(theme.lineDash, child.layerIndex) || 'none'
+          }
+          const prev = line._mappopArtLine
+          if (!prev || prev.theme !== theme || prev.color !== nextColor || prev.width !== nextWidth || prev.dash !== nextDash || prev.cap !== lineCap) {
+            const el = line.node
+            if (nextColor !== null && (!prev || prev.color !== nextColor)) el.setAttribute('stroke', nextColor)
+            if (nextWidth !== null && (!prev || prev.width !== nextWidth)) el.setAttribute('stroke-width', nextWidth)
+            if (nextDash !== null && (!prev || prev.dash !== nextDash)) el.setAttribute('stroke-dasharray', nextDash)
+            if (lineCap !== null && (!prev || prev.cap !== lineCap)) el.setAttribute('stroke-linecap', lineCap)
+            line._mappopArtLine = { theme, color: nextColor, width: nextWidth, dash: nextDash, cap: lineCap }
+          }
         }
-        visit(child, childBranch)
-      })
+        visit(child, childBranch, cColor, cWidth, cDash)
+      }
     }
-    visit(mindMap.renderer.root, 0)
+    const rootNode = mindMap.renderer.root
+    const rootData = rootNode && rootNode.nodeData && rootNode.nodeData.data
+    visit(rootNode, 0, !!(rootData && rootData.lineColor), !!(rootData && rootData.lineWidth), !!(rootData && rootData.lineDasharray))
     queueRemeasure()
   }
-  const change = async () => {
+  const change = () => {
     const request = ++generation
     const preserveInitialRender = firstLoad && initialFontReady
     firstLoad = false
@@ -270,19 +323,20 @@ export function attachArtThemeRuntime(mindMap, { initialFontReady = false } = {}
     pendingRemeasure = null
     if (!theme) return
     if (loadedTheme === value) return
-    const styles = loadedFontStyles(theme)
-    const fontsReady = styles.every(css => css !== undefined)
-    const css = fontsReady ? styles.join('\n') : await prepareArtTheme(value)
-    if (disposed || request !== generation || mindMap.getTheme() !== value) return
-    loadedTheme = value
-    embeddedFont = css
-    mindMap.emit('mappop_art_status', { theme: value, fallback: hasArtFontFallback(value) })
-    // Reusing the old, connected SVG during font remeasurement makes every
-    // rich-text layout read more expensive. Clear it before the queued render.
-    if (!preserveInitialRender) {
-      pendingRemeasure = value
-      queueRemeasure()
+    if (areThemeFontsReady(theme)) {
+      loadedTheme = value
+      mindMap.emit('mappop_art_status', { theme: value, fallback: hasArtFontFallback(value) })
+      return
     }
+    prepareArtTheme(value).then(() => {
+      if (disposed || request !== generation || mindMap.getTheme() !== value) return
+      loadedTheme = value
+      mindMap.emit('mappop_art_status', { theme: value, fallback: hasArtFontFallback(value) })
+      if (!preserveInitialRender) {
+        pendingRemeasure = value
+        queueRemeasure()
+      }
+    })
   }
   // Both the UI and direct map.export() calls share this barrier. Two stable
   // frames allow upstream's queued setData/setTheme renders to finish as well.

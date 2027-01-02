@@ -79,13 +79,11 @@ import NodeImgAdjust from 'simple-mind-map/src/plugins/NodeImgAdjust.js'
 import SearchPlugin from 'simple-mind-map/src/plugins/Search.js'
 import Painter from 'simple-mind-map/src/plugins/Painter.js'
 import ScrollbarPlugin from 'simple-mind-map/src/plugins/Scrollbar.js'
-import Formula from 'simple-mind-map/src/plugins/Formula.js'
 import RainbowLines from 'simple-mind-map/src/plugins/RainbowLines.js'
 import Demonstrate from 'simple-mind-map/src/plugins/Demonstrate.js'
 import OuterFrame from 'simple-mind-map/src/plugins/OuterFrame.js'
 import MindMapLayoutPro from 'simple-mind-map/src/plugins/MindMapLayoutPro.js'
 import NodeBase64ImageStorage from 'simple-mind-map/src/plugins/NodeBase64ImageStorage.js'
-import Themes from 'simple-mind-map-plugin-themes'
 // 协同编辑插件
 // import Cooperate from 'simple-mind-map/src/plugins/Cooperate.js'
 import OutlineSidebar from './OutlineSidebar.vue'
@@ -107,7 +105,14 @@ import Navigator from './Navigator.vue'
 import NodeImgPreview from './NodeImgPreview.vue'
 import SidebarTrigger from './SidebarTrigger.vue'
 import { mapState } from 'vuex'
-import icon from '@/config/icon'
+import {
+  getLoadedNodeIcons,
+  loadNodeIcons,
+  ensureFormulaPlugin,
+  scanTreeOptionalFeatures,
+  isBuiltinOrArtTheme,
+  loadClassicThemes
+} from '@/utils/lazyAssets'
 import Vue from 'vue'
 import Search from './Search.vue'
 import NodeIconSidebar from './NodeIconSidebar.vue'
@@ -139,7 +144,6 @@ MindMap.usePlugin(MiniMap)
   .usePlugin(TouchEvent)
   .usePlugin(SearchPlugin)
   .usePlugin(Painter)
-  .usePlugin(Formula)
   .usePlugin(RainbowLines)
   .usePlugin(Demonstrate)
   .usePlugin(OuterFrame)
@@ -148,7 +152,6 @@ MindMap.usePlugin(MiniMap)
 // .usePlugin(Cooperate) // 协同插件
 
 // 注册主题
-Themes.init(MindMap)
 registerArtThemes(MindMap)
 // 扩展主题列表
 if (window.MoreThemes) {
@@ -227,10 +230,19 @@ export default {
   async mounted() {
     showLoading()
     this.getData()
-    // Load only the active local font before the first layout measurement.
-    await prepareArtTheme(this.mindMapData.theme.template)
+    const features = scanTreeOptionalFeatures(this.mindMapData.root)
+    const themeTemplate = this.mindMapData.theme && this.mindMapData.theme.template
+    // Load only the active local font (plus icons/classic themes if the initial map uses them) before first layout.
+    await Promise.all([
+      prepareArtTheme(themeTemplate),
+      features.hasIcons ? loadNodeIcons() : Promise.resolve(),
+      !isBuiltinOrArtTheme(themeTemplate) ? loadClassicThemes(MindMap) : Promise.resolve()
+    ])
     if (this._isDestroyed) return
     this.init()
+    if (features.hasFormula) {
+      ensureFormulaPlugin(this.mindMap)
+    }
     this.$bus.$on('execCommand', this.execCommand)
     this.$bus.$on('paddingChange', this.onPaddingChange)
     this.$bus.$on('export', this.export)
@@ -261,7 +273,10 @@ export default {
     this.$bus.$off('localStorageExceeded', this.onLocalStorageExceeded)
     window.removeEventListener('resize', this.handleResize)
     if (this.disposeArtThemeRuntime) this.disposeArtThemeRuntime()
-    if (this.mindMap) this.mindMap.destroy()
+    if (this.mindMap) {
+      this.mindMap._isDestroyed = true
+      this.mindMap.destroy()
+    }
     delete Vue.prototype.getCurrentData
     delete Vue.prototype.replaceCurrentData
     delete Vue.prototype.getMindMapInstance
@@ -316,7 +331,11 @@ export default {
 
     // 获取思维导图数据，实际应该调接口获取
     getData() {
-      this.mindMapData = sanitizeMapData(getData())
+      const data = sanitizeMapData(getData())
+      if (data && data.root && typeof data.root === 'object') {
+        Object.defineProperty(data.root, '__v_skip', { value: true, configurable: true })
+      }
+      this.mindMapData = data
       this.mindMapConfig = getConfig() || {}
     },
 
@@ -352,7 +371,15 @@ export default {
     init() {
       let { root, layout, theme, view } = this.mindMapData
       const config = this.mindMapConfig
-      this.mindMap = new MindMap({
+      // Register RichText before MindMap constructor when enabled so initial load renders once instead of twice.
+      const rtIndex = MindMap.pluginList.indexOf(RichText)
+      if (this.openNodeRichText && rtIndex === -1) {
+        MindMap.usePlugin(RichText)
+      } else if (!this.openNodeRichText && rtIndex !== -1) {
+        MindMap.pluginList.splice(rtIndex, 1)
+      }
+      const loadedIcons = getLoadedNodeIcons()
+      const mindMap = new MindMap({
         el: this.$refs.mindMapContainer,
         data: root,
         fit: !view,
@@ -384,7 +411,7 @@ export default {
           openBlankMode: false
         },
         ...(config || {}),
-        iconList: [...icon],
+        iconList: loadedIcons ? [...loadedIcons] : [],
         useLeftKeySelectionRightKeyDrag: this.useLeftKeySelectionRightKeyDrag,
         customInnerElsAppendTo: null,
         customHandleClipboardText: handleClipboardText,
@@ -462,6 +489,8 @@ export default {
           })
         }
       })
+      Object.defineProperty(mindMap, '__v_skip', { value: true, configurable: true })
+      this.mindMap = mindMap
       this.disposeArtThemeRuntime = attachArtThemeRuntime(this.mindMap, { initialFontReady: true })
       this.loadPlugins()
       this.mindMap.keyCommand.addShortcut('Control+s', () => {
@@ -521,7 +550,7 @@ export default {
 
     // 加载相关插件
     loadPlugins() {
-      if (this.openNodeRichText) this.addRichTextPlugin()
+      if (this.openNodeRichText && !this.mindMap.richText) this.addRichTextPlugin()
       if (this.isShowScrollbar) this.addScrollbarPlugin()
     },
 
@@ -535,6 +564,18 @@ export default {
       clearTimeout(this.storeConfigTimer)
       // Imported files and URLs are untrusted: strip active HTML before render.
       sanitizeMapData(data)
+      const features = scanTreeOptionalFeatures(data.root)
+      const themeTemplate = data.theme && data.theme.template
+      if (!isBuiltinOrArtTheme(themeTemplate)) {
+        await loadClassicThemes(MindMap)
+      }
+      if (features.hasIcons && !getLoadedNodeIcons()) {
+        const icons = await loadNodeIcons()
+        this.mindMap.opt.iconList = [...icons]
+      }
+      if (features.hasFormula && !this.mindMap.formula) {
+        await ensureFormulaPlugin(this.mindMap)
+      }
       this.handleShowLoading()
       let fitImportedMap, timeout
       const rendered = new Promise((resolve, reject) => {
@@ -576,6 +617,12 @@ export default {
 
     // 执行命令
     execCommand(...args) {
+      if (args[0] === 'INSERT_FORMULA' && this.mindMap && !this.mindMap.formula) {
+        ensureFormulaPlugin(this.mindMap).then(() => {
+          if (this.mindMap) this.mindMap.execCommand(...args)
+        })
+        return
+      }
       this.mindMap.execCommand(...args)
     },
 

@@ -1,4 +1,4 @@
-import { Loading } from 'element-ui'
+import Loading from 'element-ui/lib/loading'
 
 let loadingInstance = null
 

@@ -291,3 +291,34 @@ test('mobile shell keeps primary controls and theme selector usable', async ({ b
   await expect(page.locator('#mindMapContainer')).toHaveAttribute('data-mappop-art', 'cyber-neon')
   await context.close()
 })
+
+test('lazy-loaded node icons, formula sidebar and lossless PDF export work on demand', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await openEditor(page)
+  await node(page, 'Capture a thought').click()
+  await toolbar(page, 'Icon').click()
+  const iconSidebar = page.locator('.sidebarContainer.show .iconBox .icon')
+  await expect(iconSidebar.first()).toBeVisible()
+  await iconSidebar.first().click()
+  await expect(node(page, 'Capture a thought').locator('svg').first()).toBeVisible()
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.locator('.el-popover:visible').getByText('Formula', { exact: true }).click()
+  const formulaItem = page.locator('.sidebarContainer.show .formulaItem')
+  await expect(formulaItem.first()).toBeVisible()
+  await formulaItem.first().locator('.text').click()
+  await page.locator('.sidebarContainer.show .formulaInputBox button').click()
+  await expect(node(page, 'Capture a thought').locator('.ql-formula')).toHaveCount(1)
+  const pdf = await page.evaluate(async () => {
+    const map = document.querySelector('.editContainer').__vue__.mindMap
+    const url = await map.export('pdf', false, 'LazyCheck')
+    const bytes = new Uint8Array(await fetch(url).then(r => r.arrayBuffer()))
+    return {
+      header: String.fromCharCode(...bytes.slice(0, 5)),
+      length: bytes.length
+    }
+  })
+  expect(pdf.header).toBe('%PDF-')
+  expect(pdf.length).toBeGreaterThan(10000)
+  expect(errors).toEqual([])
+})

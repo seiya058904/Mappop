@@ -562,13 +562,32 @@ class Render {
     this.mindMap.emit('node_tree_render_end')
   }
 
-  // 渲染
+  // 渲染（使用微任务合并同一同步调用栈内的多次渲染请求，消除 setTimeout(0) 跨帧延迟）
   render(callback, source) {
     this.addRenderParams(callback, source)
-    clearTimeout(this.renderTimer)
-    this.renderTimer = setTimeout(() => {
+    if (this.renderQueued) return
+    this.renderQueued = true
+    Promise.resolve().then(() => {
+      this.renderQueued = false
+      if (!this.mindMap || !this.mindMap.svg || this.mindMap._isDestroyed) return
       this._render()
-    }, 0)
+    })
+  }
+
+  // 批量提交离屏构建的节点与连线 DOM
+  flushRenderFragments() {
+    if (this._lineRenderFragment) {
+      if (this._lineRenderFragment.childNodes.length > 0) {
+        this.mindMap.lineDraw.node.appendChild(this._lineRenderFragment)
+      }
+      this._lineRenderFragment = null
+    }
+    if (this._nodeRenderFragment) {
+      if (this._nodeRenderFragment.childNodes.length > 0) {
+        this.mindMap.nodeDraw.node.appendChild(this._nodeRenderFragment)
+      }
+      this._nodeRenderFragment = null
+    }
   }
 
   // 真正的渲染
@@ -597,9 +616,14 @@ class Render {
       return
     }
     this.mindMap.emit('node_tree_render_start')
+    // 批量预测量富文本节点尺寸，消除逐节点布局回流
+    if (this.layout.preMeasureRichTextNodes) {
+      this.layout.preMeasureRichTextNodes()
+    }
     // 计算布局
     this.root = null
     this.layout.doLayout(root => {
+      this._richTextMeasureCache = null
       // 删除本次渲染时不再需要的节点
       Object.keys(this.lastNodeCache).forEach(uid => {
         if (!this.nodeCache[uid]) {
@@ -612,8 +636,14 @@ class Render {
       })
       // 更新根节点
       this.root = root
+      // 使用 DocumentFragment 合并首次挂载的新节点与新连线，降低 SVG 重排次数
+      if (typeof document !== 'undefined') {
+        this._lineRenderFragment = document.createDocumentFragment()
+        this._nodeRenderFragment = document.createDocumentFragment()
+      }
       // 渲染节点
       this.root.render(() => {
+        this.flushRenderFragments()
         this.isRendering = false
         if (this.hasWaitRendering) {
           this.hasWaitRendering = false
